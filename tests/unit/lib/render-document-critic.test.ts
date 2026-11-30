@@ -18,4 +18,29 @@ describe("document preview: CriticMarkup", () => {
     const html = renderDocumentHtml("Safe.{++ [A1] a0++} end", ctx);
     expect(html).not.toContain("{++");
   });
+
+  describe("the Suggestions / Final / Original views", () => {
+    const text = "We {++**warmly** ++}welcome {--all --}{~~guests~>visitors~~}{>>a note<<}.";
+    const plain = (html: string) => html.replace(/<[^>]+>/g, "").trim();
+
+    it("Suggestions marks both sides up and drops the comment", () => {
+      const html = renderDocumentHtml(text, ctx);
+      expect(html).toContain('class="cm-addition"');
+      expect(html).toContain('class="cm-deletion"');
+      expect(html).not.toContain("a note");
+    });
+
+    it("Final shows every suggestion accepted, as plain rendered text", () => {
+      const html = renderDocumentHtml(text, { ...ctx, critic: "final" });
+      expect(html).not.toMatch(/cm-addition|cm-deletion/);
+      expect(html).toContain("<strong>warmly</strong>");
+      expect(plain(html)).toBe("We warmly welcome visitors.");
+    });
+
+    it("Original shows every suggestion rejected", () => {
+      const html = renderDocumentHtml(text, { ...ctx, critic: "original" });
+      expect(html).not.toMatch(/cm-addition|cm-deletion|warmly/);
+      expect(plain(html)).toBe("We welcome all guests.");
+    });
+  });
 });

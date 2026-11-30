@@ -8,6 +8,7 @@
  * stay global.
  */
 import type { DriveMeta } from "~/shared/types";
+import type { CriticView } from "~/lib/critic";
 
 export interface DocSettings {
   /** Editor width as a percentage of the split (100 = no split). */
@@ -23,6 +24,8 @@ export interface DocSettings {
   followSlide?: boolean;
   /** CriticMarkup delimiters hidden in the editor. */
   cleanView?: boolean;
+  /** How the document Preview shows suggestions. */
+  criticView?: CriticView;
   /** Comments panel collapsed. */
   asideCollapsed?: boolean;
 }

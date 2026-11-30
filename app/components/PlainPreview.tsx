@@ -4,6 +4,8 @@ import { runMermaid } from "~/lib/mermaid";
 import { POS_ANCHOR_CSS } from "~/lib/source-anchors";
 import { themeCss } from "~/lib/themes";
 import { rawFrontmatter } from "~/lib/thread-serialization";
+import { hasSuggestion, type CriticView } from "~/lib/critic";
+import CriticViewSwitch from "~/components/CriticViewSwitch";
 import type { BibLibrary } from "~/lib/citations";
 import type { DriveMeta } from "~/shared/types";
 
@@ -19,13 +21,18 @@ export default function PlainPreview({
   drive,
   assetToken,
   bibLib,
+  criticView,
+  onCriticView,
 }: {
   markdown: string;
   drive: DriveMeta | null;
   assetToken: string | null;
   bibLib: BibLibrary | null;
+  criticView: CriticView;
+  onCriticView: (view: CriticView) => void;
 }) {
   const container = useRef<HTMLDivElement>(null);
+  const suggests = useMemo(() => hasSuggestion(markdown), [markdown]);
 
   // DOMPurify needs a DOM, and the Cloudflare Worker has none, so the render only
   // runs after hydration. Without this gate the route 500s on the server with
@@ -45,8 +52,9 @@ export default function PlainPreview({
         origin: typeof window !== "undefined" ? window.location.origin : "",
         driveToken: drive ? assetToken ?? "" : "",
         bibLib,
+        critic: criticView,
           }),
-    [mounted, markdown, drive, assetToken, bibLib],
+    [mounted, markdown, drive, assetToken, bibLib, criticView],
   );
 
   useEffect(() => {
@@ -61,6 +69,7 @@ export default function PlainPreview({
   return (
     <div className="h-full overflow-auto px-6 py-4">
       <style>{`${POS_ANCHOR_CSS}\n${themeStyle}`}</style>
+      {suggests && <CriticViewSwitch value={criticView} onChange={onCriticView} />}
       <div ref={container} className="preview font-serif" dangerouslySetInnerHTML={inner} />
     </div>
   );

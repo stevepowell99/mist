@@ -3,7 +3,7 @@ import DOMPurify from "dompurify";
 import { rewriteImages } from "~/lib/asset-urls";
 import { convertCitations, formatReferenceList } from "~/lib/citations";
 import { applyGrammar, stripPandocAttrs } from "~/lib/slides-build";
-import { renderCriticHtml } from "~/lib/critic";
+import { renderCriticView, type CriticView } from "~/lib/critic";
 import { insertPosAnchors } from "~/lib/source-anchors";
 import { stripFrontmatter } from "~/lib/thread-serialization";
 import { stripMistBanner } from "~/shared/mist-banner";
@@ -17,6 +17,9 @@ export interface RenderContext {
   driveToken: string;
   /** Parsed BibTeX, when the document names a library. */
   bibLib: BibLibrary | null;
+  /** How suggestions show: marked up (the default), all accepted, or all
+   *  rejected. A view only; the text is untouched. */
+  critic?: CriticView;
 }
 
 /**
@@ -52,7 +55,7 @@ export function renderDocumentHtml(markdown: string, ctx: RenderContext): string
     references = formatReferenceList(usedKeys, ctx.bibLib);
   }
 
-  const withCritic = renderCriticHtml(body);
+  const withCritic = renderCriticView(body, ctx.critic ?? "suggestions");
   const raw = (marked.parse(withCritic, { async: false }) as string) + references;
   return DOMPurify.sanitize(raw);
 }

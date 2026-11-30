@@ -17,6 +17,7 @@ import { QuickOpenTrigger } from "~/components/QuickOpen";
 import { useSplitDrag } from "~/lib/useSplitDrag";
 import { deckIndexForOffset, deckSlideTarget, offsetForDeckIndex } from "~/lib/slide-cursor";
 import { docFileKey, loadDocSettings, saveDocSettings } from "~/lib/doc-settings";
+import { asCriticView } from "~/lib/critic";
 import { resolveAssetSrc } from "~/lib/asset-urls";
 import { usePresence } from "~/lib/usePresence";
 import { useFreshAssetToken } from "~/lib/useFreshAssetToken";
@@ -226,6 +227,8 @@ function DocumentLayout({ id, local, initialLive }: { id: string; local: boolean
     followCursor,
     setFollowCursor,
     setCleanView,
+    criticView,
+    setCriticView,
     commentActive,
     openSlideComment,
     threads,
@@ -423,6 +426,7 @@ function DocumentLayout({ id, local, initialLive }: { id: string; local: boolean
     if (typeof s.followCursor === "boolean") setFollowCursor(s.followCursor);
     if (typeof s.followSlide === "boolean") setFollowSlide(s.followSlide);
     if (typeof s.cleanView === "boolean") setCleanView(s.cleanView);
+    setCriticView(asCriticView(s.criticView) ?? "suggestions");
     if (typeof s.asideCollapsed === "boolean") setAsideCollapsed(s.asideCollapsed);
     settingsLoaded.current = true;
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -432,10 +436,10 @@ function DocumentLayout({ id, local, initialLive }: { id: string; local: boolean
     // Debounced so a divider drag (editorPct changes per frame) writes once, on
     // settle. previewToggled, not showPreview, so a hover-peek is not persisted.
     const t = setTimeout(() => {
-      saveDocSettings(fileKey, { editorPct, showPreview: previewToggled, livePreview, followCursor, followSlide, cleanView, asideCollapsed });
+      saveDocSettings(fileKey, { editorPct, showPreview: previewToggled, livePreview, followCursor, followSlide, cleanView, criticView, asideCollapsed });
     }, 200);
     return () => clearTimeout(t);
-  }, [fileKey, editorPct, previewToggled, livePreview, followCursor, followSlide, cleanView, asideCollapsed]);
+  }, [fileKey, editorPct, previewToggled, livePreview, followCursor, followSlide, cleanView, criticView, asideCollapsed]);
 
   // A comment (suggest) link to a deck that names no view opens on the deck:
   // Preview, with the comments panel and Comment on slide, whatever layout this

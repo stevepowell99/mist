@@ -124,29 +124,62 @@ export function renderCriticHtml(text: string): string {
   });
 }
 
+/** How a reader sees a document's suggestions, like Word's markup views:
+ *  marked up, every one accepted (Final), or every one rejected (Original).
+ *  Comments show in none of them. */
+export type CriticView = "suggestions" | "final" | "original";
+export const CRITIC_VIEWS = ["suggestions", "final", "original"] as const satisfies readonly CriticView[];
+
+/** Whether `text` holds a suggestion (an addition, deletion or substitution),
+ *  the only spans that look different from one view to another. */
+export function hasSuggestion(text: string): boolean {
+  return criticSpans(text).some((s) => s.type === "addition" || s.type === "deletion" || s.type === "substitution");
+}
+
+/** A stored or passed-in value as a view, or null when it is not one. */
+export function asCriticView(v: unknown): CriticView | null {
+  return (CRITIC_VIEWS as readonly unknown[]).includes(v) ? (v as CriticView) : null;
+}
+
 /** The ranges of `text` that `stripCritic` keeps, in order: the text between
- *  spans, an addition's or highlight's content, a substitution's replacement.
- *  The clean text is these ranges joined, so a position in it maps back to the
- *  source (the deck's slide layout relies on that). */
-export function cleanPieces(text: string): { from: number; to: number }[] {
+ *  spans, a highlight's content, and the side of each suggestion the view keeps
+ *  (Final: an addition, a substitution's replacement; Original: a deletion, a
+ *  substitution's old text). The clean text is these ranges joined, so a
+ *  position in it maps back to the source (the deck's slide layout relies on
+ *  that). */
+export function cleanPieces(text: string, view: "final" | "original" = "final"): { from: number; to: number }[] {
   const pieces: { from: number; to: number }[] = [];
   const keep = (from: number, to: number) => {
     if (to > from) pieces.push({ from, to });
   };
+  const final = view === "final";
   let last = 0;
   for (const s of criticSpans(text)) {
     keep(last, s.from);
-    if (s.type === "addition" || s.type === "highlight") keep(s.contentFrom, s.contentTo);
-    else if (s.type === "substitution") keep(s.sep!.to, s.contentTo);
+    if (s.type === "highlight") keep(s.contentFrom, s.contentTo);
+    else if (s.type === "addition" && final) keep(s.contentFrom, s.contentTo);
+    else if (s.type === "deletion" && !final) keep(s.contentFrom, s.contentTo);
+    else if (s.type === "substitution") {
+      if (final) keep(s.sep!.to, s.contentTo);
+      else keep(s.contentFrom, s.sep!.from);
+    }
     last = s.to;
   }
   keep(last, text.length);
   return pieces;
 }
 
-/** Accept every suggestion and drop every comment, for a clean render (the deck). */
-export function stripCritic(text: string): string {
-  return cleanPieces(text)
+/** Accept every suggestion (or, for Original, reject every one) and drop every
+ *  comment, for a clean render (the deck, and the document Preview's Final and
+ *  Original views). */
+export function stripCritic(text: string, view: "final" | "original" = "final"): string {
+  return cleanPieces(text, view)
     .map((p) => text.slice(p.from, p.to))
     .join("");
+}
+
+/** A document's text with its suggestions shown as the view asks: HTML spans
+ *  for Suggestions, plain text for Final and Original. */
+export function renderCriticView(text: string, view: CriticView): string {
+  return view === "suggestions" ? renderCriticHtml(text) : stripCritic(text, view);
 }

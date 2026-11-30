@@ -4,10 +4,13 @@ import { runMermaid } from "~/lib/mermaid";
 import { POS_ANCHOR_CSS } from "~/lib/source-anchors";
 import { renderDocumentHtml } from "~/lib/render-document";
 import { themeCss } from "~/lib/themes";
+import { hasSuggestion } from "~/lib/critic";
+import CriticViewSwitch from "~/components/CriticViewSwitch";
 
 
 export default function Preview() {
-  const { markdown, drive, bibLib, assetToken, frontmatter } = useDocument();
+  const { markdown, drive, bibLib, assetToken, frontmatter, criticView, setCriticView } = useDocument();
+  const suggests = useMemo(() => hasSuggestion(markdown), [markdown]);
   const containerRef = useRef<HTMLDivElement>(null);
 
   // The same theme CSS the deck iframe injects, so a themed document reads the
@@ -29,8 +32,9 @@ export default function Preview() {
       origin: typeof window !== "undefined" ? window.location.origin : "",
       driveToken: drive ? assetToken ?? "" : "",
       bibLib,
+      critic: criticView,
     });
-  }, [mounted, markdown, drive, bibLib, assetToken]);
+  }, [mounted, markdown, drive, bibLib, assetToken, criticView]);
 
   // Render any mermaid code blocks into diagrams once the HTML is in the DOM.
   useEffect(() => {
@@ -50,6 +54,7 @@ export default function Preview() {
   return (
     <>
       <style>{`${POS_ANCHOR_CSS}\n${themeStyle}`}</style>
+      {suggests && <CriticViewSwitch value={criticView} onChange={setCriticView} />}
       <div ref={containerRef} className="preview font-serif" dangerouslySetInnerHTML={inner} />
     </>
   );

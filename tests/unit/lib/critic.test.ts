@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { renderCriticHtml, stripCritic } from "~/lib/critic";
+import { asCriticView, hasSuggestion, renderCriticHtml, renderCriticView, stripCritic } from "~/lib/critic";
 import { listSuggestions } from "~/lib/cm-suggestion-actions";
 
 describe("renderCriticHtml", () => {
@@ -31,6 +31,42 @@ describe("stripCritic", () => {
   it("accepts suggestions and drops comments", () => {
     expect(stripCritic("a {++new++} {--old--} {==hi==} {>>note<<}b")).toBe("a new  hi b");
     expect(stripCritic("would {~~like~>likely~~} code")).toBe("would likely code");
+  });
+
+  it("for Original, rejects suggestions and drops comments", () => {
+    expect(stripCritic("a {++new++} {--old--} {==hi==} {>>note<<}b", "original")).toBe("a  old hi b");
+    expect(stripCritic("would {~~like~>likely~~} code", "original")).toBe("would like code");
+    expect(stripCritic("x {~~a\nb~>c\nd~~} y", "original")).toBe("x a\nb y");
+  });
+
+  it("Final and Original are each other's mirror on every kind of span", () => {
+    const text = "p {++A++} q {--D--} r {~~O~>N~~} s {==H==} t {>>C<<} u";
+    expect(stripCritic(text, "final")).toBe("p A q  r N s H t  u");
+    expect(stripCritic(text, "original")).toBe("p  q D r O s H t  u");
+  });
+});
+
+describe("hasSuggestion and asCriticView", () => {
+  it("counts additions, deletions and substitutions as suggestions, not comments or highlights", () => {
+    expect(hasSuggestion("a {++b++}")).toBe(true);
+    expect(hasSuggestion("a {--b--}")).toBe(true);
+    expect(hasSuggestion("a {~~b~>c~~}")).toBe(true);
+    expect(hasSuggestion("a {>>b<<} {==c==}")).toBe(false);
+  });
+
+  it("takes only the three view names", () => {
+    expect(asCriticView("final")).toBe("final");
+    expect(asCriticView("Final")).toBeNull();
+    expect(asCriticView(undefined)).toBeNull();
+  });
+});
+
+describe("renderCriticView", () => {
+  it("marks up for Suggestions and gives plain text for Final and Original", () => {
+    const text = "We {++warmly ++}welcome {--all --}visitors{>>why<<}.";
+    expect(renderCriticView(text, "suggestions")).toBe(renderCriticHtml(text));
+    expect(renderCriticView(text, "final")).toBe("We warmly welcome visitors.");
+    expect(renderCriticView(text, "original")).toBe("We welcome all visitors.");
   });
 });
 

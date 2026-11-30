@@ -14,6 +14,7 @@ import { driveAssetUrl } from "~/lib/asset-urls";
 import { extractCssPaths, extractBibPaths } from "~/lib/slides-build";
 import { parseCssClasses } from "~/lib/cm-classes";
 import { parseBib, type BibLibrary } from "~/lib/citations";
+import type { CriticView } from "~/lib/critic";
 import DECK_BASE_CSS from "~/styles/deck-base.css?raw";
 
 // The house framework classes are always available to the `.` picker, even on a
@@ -95,6 +96,9 @@ export interface DocumentContextValue {
   cleanView: boolean;
   toggleCleanView: () => void;
   setCleanView: (on: boolean) => void;
+  /** How the Preview shows suggestions (Suggestions, Final, Original). */
+  criticView: CriticView;
+  setCriticView: (view: CriticView) => void;
 
   // Comments
   commentActive: boolean;
@@ -268,6 +272,7 @@ export function DocumentProvider({
   // comment is being typed.
   const [commentSlide, setCommentSlide] = useState<{ at: Y.RelativePosition; label: string } | null>(null);
   const [cleanView, setCleanView] = useState(true);
+  const [criticView, setCriticView] = useState<CriticView>("suggestions");
   // Bumped when the editor toolbar asks to reply to a thread; ThreadList passes
   // the count to the matching panel, which opens its reply input on a change.
   const [replySignal, setReplySignal] = useState<{ id: string; n: number } | null>(null);
@@ -808,6 +813,8 @@ export function DocumentProvider({
     cleanView,
     toggleCleanView,
     setCleanView,
+    criticView,
+    setCriticView,
     commentActive,
     commentSelection,
     commentHighlight,

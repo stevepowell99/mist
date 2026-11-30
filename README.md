@@ -25,6 +25,7 @@ gmist began as a fork of [inanimate-tech/mist](https://github.com/inanimate-tech
 ### Review
 
 - Suggest mode records edits as CriticMarkup additions and deletions; an edit-link holder accepts or rejects them one at a time or all at once.
+- A document's Preview shows its suggestions three ways, as in Word: Suggestions (marked up), Final (every one accepted) and Original (every one rejected). The choice belongs to the reader and never changes the file; a deck always shows Final.
 - Threaded comments and highlights (`{>>note<<}` / `{==text==}`), anchored to the text by content, kept in the file's frontmatter.
 - Comment on slide: a comment link to a deck opens in Preview; there, in Split or in Present, a reviewer comments on the slide on screen without selecting text in the editor; the note is written under that slide's heading, and the button counts the slide's open comments.
 
