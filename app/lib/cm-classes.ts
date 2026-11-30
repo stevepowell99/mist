@@ -6,6 +6,7 @@ import {
 } from "@codemirror/autocomplete";
 import CATALOGUE from "~/styles/classes.json";
 import { searchScore } from "~/lib/fuzzy";
+import { isCriticOpenerAt } from "~/lib/critic";
 
 /** Per-class group + one-line description, derived from the framework manifest
  *  (classes.json), so the picker is self-explanatory and stays in step with the
@@ -138,10 +139,14 @@ export function classSource(getClasses: () => string[]): CompletionSource {
     if (!token || (token.from === token.to && !ctx.explicit)) return null;
 
     // Only offer inside a Pandoc attribute: an open `{` before the cursor on
-    // this line, or a `:::` fenced-div line. Keeps `.` in prose quiet.
+    // this line, or a `:::` fenced-div line. Keeps `.` in prose quiet. A
+    // CriticMarkup opener is not such a brace: everything a suggester types sits
+    // inside `{++`, so counting it opened the picker at every full stop.
     const line = ctx.state.doc.lineAt(ctx.pos);
     const before = line.text.slice(0, ctx.pos - line.from);
-    const inBraces = before.lastIndexOf("{") > before.lastIndexOf("}");
+    let open = before.lastIndexOf("{");
+    while (open >= 0 && isCriticOpenerAt(before, open)) open = open > 0 ? before.lastIndexOf("{", open - 1) : -1;
+    const inBraces = open > before.lastIndexOf("}");
     const isFence = /^\s*:::/.test(line.text);
     if (!inBraces && !isFence) return null;
 

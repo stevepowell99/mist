@@ -27,6 +27,14 @@ export interface CriticSpan {
 const SPAN_RE =
   /\{\+\+([\s\S]*?)\+\+\}|\{--([\s\S]*?)--\}|\{~~([\s\S]*?)~>([\s\S]*?)~~\}|\{==([\s\S]*?)==\}|\{>>([\s\S]*?)<<\}/g;
 
+const OPENERS = ["{++", "{--", "{~~", "{==", "{>>"];
+
+/** Whether `text` has a CriticMarkup opener at `i`. Such a `{` never opens a
+ *  Pandoc attribute, whether or not its span is closed yet. */
+export function isCriticOpenerAt(text: string, i: number): boolean {
+  return OPENERS.includes(text.slice(i, i + 3));
+}
+
 /** All CriticMarkup spans in `text`, in document order, offset by `base`. */
 export function criticSpans(text: string, base = 0): CriticSpan[] {
   const spans: CriticSpan[] = [];
