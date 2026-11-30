@@ -55,6 +55,12 @@ export interface FileSyncEvents {
 
 export type OfferReason = "dirty" | "reverted" | "shrank";
 
+/** A recovery copy beside the file: `report (unsaved 2026-11-20 0915).md`. */
+export interface RecoveryCopy {
+  id: string;
+  name: string;
+}
+
 /**
  * A file on disk, and a buffer in this tab that is a view of it.
  *
@@ -142,6 +148,39 @@ export function useFileSync(fileId: string, buffer: FileSyncBuffer, events: File
     return (await res.json()) as { text: string; version: string | null };
   }, [url]);
 
+  /**
+   * The recovery copies beside the file that it now holds exactly, line endings
+   * aside, so they keep nothing: what the editor may offer to bin. Listed when
+   * the file opens and, while any copy is beside it at all, again after each
+   * save or take, since either may be what settles one. A copy holding anything
+   * the file does not is never listed here.
+   */
+  const [settled, setSettled] = useState<RecoveryCopy[]>([]);
+  const settledNow = useRef<RecoveryCopy[]>([]);
+  const copiesBeside = useRef(false);
+  /** Only the newest list may land; an earlier one answering late is stale. */
+  const listSeq = useRef(0);
+
+  const listCopies = useCallback(async () => {
+    const n = ++listSeq.current;
+    try {
+      const res = await fetch(`/local/recovery?id=${encodeURIComponent(fileId)}`, { cache: "no-store" });
+      if (!res.ok) return;
+      const body = (await res.json()) as { copies?: (RecoveryCopy & { settled: boolean })[] };
+      if (n !== listSeq.current || stopped.current) return;
+      const copies = body.copies ?? [];
+      copiesBeside.current = copies.length > 0;
+      settledNow.current = copies.filter((c) => c.settled).map(({ id, name }) => ({ id, name }));
+      setSettled(settledNow.current);
+    } catch {
+      // the offer is a convenience; without it the copies simply stay
+    }
+  }, [fileId]);
+
+  const relist = useCallback(() => {
+    if (copiesBeside.current) void listCopies();
+  }, [listCopies]);
+
   /** Take the file's content, and rebaseline on it. */
   const take = useCallback(
     (text: string, at: string | null, first: boolean) => {
@@ -150,8 +189,9 @@ export function useFileSync(fileId: string, buffer: FileSyncBuffer, events: File
       if (at) seen.current.add(at);
       clean.current = buf.current.held();
       warned.current = null;
+      if (!first) relist();
     },
-    [],
+    [relist],
   );
 
   /** The first read. Separate from the poll because an editor may need to build
@@ -165,6 +205,7 @@ export function useFileSync(fileId: string, buffer: FileSyncBuffer, events: File
         if (cancelled || stopped.current) return;
         take(first.text, first.version, true);
         setReady(true);
+        void listCopies();
       } catch {
         if (!cancelled) evt.current.onError?.("Could not open the file.");
       }
@@ -172,7 +213,7 @@ export function useFileSync(fileId: string, buffer: FileSyncBuffer, events: File
     return () => {
       cancelled = true;
     };
-  }, [read, take, held]);
+  }, [read, take, held, listCopies]);
 
   const write = useCallback(async () => {
     const content = pending.current;
@@ -201,6 +242,7 @@ export function useFileSync(fileId: string, buffer: FileSyncBuffer, events: File
       clean.current = buf.current.held();
       unreachable.current = 0;
       evt.current.onSaved?.(content);
+      relist();
     } catch {
       evt.current.onError?.("The local file service is not reachable.");
       // The service restarts on every deploy (scripts/local-gmist.mjs) and is
@@ -214,7 +256,7 @@ export function useFileSync(fileId: string, buffer: FileSyncBuffer, events: File
         chain.current = chain.current.then(write);
       }, wait);
     }
-  }, [url]);
+  }, [url, relist]);
 
   /** Write now. Without `content` the buffer is asked what it holds, which is
    *  what an editor whose buffer is the file wants; the other one is pushed its
@@ -366,11 +408,36 @@ export function useFileSync(fileId: string, buffer: FileSyncBuffer, events: File
         cache: "no-store",
       });
       const body = (await res.json()) as { saved?: string };
+      if (body.saved) copiesBeside.current = true;
       return body.saved ?? null;
     } catch {
       return null; // the copy is best effort; whatever prompted it still stands
     }
   }, [fileId]);
+
+  /**
+   * Bin the settled copies last listed. The route reads the file and each copy
+   * again just before it goes, keeps any the file no longer holds, and moves
+   * the rest to `.gmist-trash` beside the file. Null when the request failed.
+   */
+  const binSettled = useCallback(async (): Promise<{ binned: string[]; kept: string[] } | null> => {
+    const ids = settledNow.current.map((c) => c.id);
+    if (ids.length === 0) return { binned: [], kept: [] };
+    try {
+      const q = ids.map((c) => `&copy=${encodeURIComponent(c)}`).join("");
+      const res = await fetch(`/local/recovery?id=${encodeURIComponent(fileId)}${q}`, {
+        method: "DELETE",
+        cache: "no-store",
+      });
+      if (!res.ok) return null;
+      const body = (await res.json()) as { binned?: string[]; kept?: string[] };
+      return { binned: body.binned ?? [], kept: body.kept ?? [] };
+    } catch {
+      return null;
+    } finally {
+      await listCopies();
+    }
+  }, [fileId, listCopies]);
 
   /** Stop writing. The file has moved under us and the user has a choice to
    *  make; every further save would be refused and would bury the question. */
@@ -379,5 +446,5 @@ export function useFileSync(fileId: string, buffer: FileSyncBuffer, events: File
     if (timer.current) clearTimeout(timer.current);
   }, []);
 
-  return { ready, alreadyOpen, save, touched, check, takeDisk, saveRecovery, halt };
+  return { ready, alreadyOpen, save, touched, check, takeDisk, saveRecovery, settled, binSettled, halt };
 }

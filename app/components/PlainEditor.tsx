@@ -48,7 +48,7 @@ import { livePreview } from "~/lib/cm-live-preview";
 import { resolveAssetSrc, type AssetCtx } from "~/lib/asset-urls";
 import { parseBib, type BibLibrary } from "~/lib/citations";
 import { extractBibPaths } from "~/lib/slides-build";
-import { useFileSync, type FileSyncBuffer } from "~/lib/useFileSync";
+import { useFileSync, type FileSyncBuffer, type RecoveryCopy } from "~/lib/useFileSync";
 import { rawFrontmatter } from "~/lib/thread-serialization";
 import type { DriveMeta } from "~/shared/types";
 
@@ -729,13 +729,26 @@ export default function PlainEditor({
   /** Take the version on disk, keeping a copy of this buffer first. */
   const takeDisk = useCallback(async () => {
     if (!view.current) return;
-    await sync.saveRecovery();
+    // Names the copy the conflict already wrote, rather than writing another.
+    const saved = await sync.saveRecovery();
     await sync.takeDisk();
     conflicted.current = false;
     view.current?.dispatch({
       effects: editable.current.reconfigure(EditorView.editable.of(true)),
     });
-    setNote("Your version was saved beside the file before it was replaced.");
+    setNote(saved ? `Loaded the file from disk. Your version is safe in "${saved}".` : "Loaded the file from disk.");
+  }, [sync]);
+
+  /** Move the recovery copies the file now holds exactly to `.gmist-trash`. */
+  const binSettled = useCallback(async () => {
+    const r = await sync.binSettled();
+    if (!r) {
+      setNote("Could not move the old copies to .gmist-trash; they are still beside the file.");
+      return;
+    }
+    const moved = r.binned.length ? `Moved ${r.binned.join(", ")} to .gmist-trash.` : "";
+    const kept = r.kept.length ? ` Kept ${r.kept.join(", ")}, which the file no longer matches.` : "";
+    setNote((moved + kept).trim() || null);
   }, [sync]);
 
   return (
@@ -756,6 +769,9 @@ export default function PlainEditor({
         status={
           <>
             <LocalSaveBadge status={status} note={note} save={() => saveNowRef.current()} load={takeDisk} />
+            {sync.settled.length > 0 && status !== "conflict" && (
+              <SettledCopiesButton copies={sync.settled} onBin={() => void binSettled()} />
+            )}
             <CommitButton
               fileId={fileId}
               unsaved={status === "dirty" || status === "saving"}
@@ -924,6 +940,26 @@ export default function PlainEditor({
       )}
       <HelpPanel editor="local" />
     </div>
+  );
+}
+
+/**
+ * Recovery copies beside the file that it now holds exactly, so they keep
+ * nothing, offered for the bin. Only such copies are listed (`useFileSync`),
+ * and the route checks both texts again before each one goes.
+ */
+function SettledCopiesButton({ copies, onBin }: { copies: RecoveryCopy[]; onBin: () => void }) {
+  const one = copies.length === 1;
+  const names = copies.map((c) => c.name).join(", ");
+  return (
+    <button
+      type="button"
+      onClick={onBin}
+      title={`The file now holds exactly what ${one ? "this copy holds" : "these copies hold"}: ${names}. Click to move ${one ? "it" : "them"} to .gmist-trash beside the file.`}
+      className="flex h-full cursor-pointer items-center whitespace-nowrap px-3 text-sm uppercase tracking-wider text-muted transition-colors hover:bg-border hover:text-ink"
+    >
+      Bin {copies.length} old {one ? "copy" : "copies"}
+    </button>
   );
 }
 

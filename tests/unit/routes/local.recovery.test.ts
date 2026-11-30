@@ -5,6 +5,7 @@ import { pathToId } from "~/lib/localfs-ids";
 const fs = vi.hoisted(() => ({
   files: new Map<string, { name: string; text: string; parent: string }>(),
   writes: [] as string[],
+  trashed: [] as string[],
 }));
 
 vi.mock("~/lib/cloudflare.server", () => ({
@@ -37,9 +38,17 @@ vi.mock("~/lib/google.server", () => ({
     fs.writes.push(path.split("/").pop()!);
     return { version: "v" };
   },
+  // Local mode's trash moves the file into .gmist-trash beside it; here it
+  // simply leaves the folder.
+  driveTrash: async (_t: string, id: string) => {
+    const f = fs.files.get(id);
+    if (!f) throw new Error("local file not found");
+    fs.files.delete(id);
+    fs.trashed.push(f.name);
+  },
 }));
 
-import { action } from "~/routes/local.recovery";
+import { action, loader } from "~/routes/local.recovery";
 
 const FOLDER = pathToId("/notes");
 const DOC = pathToId("/notes/report.md");
@@ -111,5 +120,87 @@ describe("POST /local/recovery: a copy of the buffer beside the file", () => {
     file("/notes/report (unsaved 2026-11-20 0915).md", "# Report\n\nearlier typing\n");
     await recover("# Report\n\nlater typing\n");
     expect(fs.writes).toHaveLength(1);
+  });
+});
+
+async function list(id = DOC) {
+  const res = await loader({
+    request: new Request(`https://local.test/local/recovery?id=${encodeURIComponent(id)}`),
+    context,
+    params: {},
+  } as Parameters<typeof loader>[0]);
+  return (await res.json()) as { copies?: { id: string; name: string; settled: boolean }[]; error?: string };
+}
+
+async function bin(copies: string[], id = DOC) {
+  const q = copies.map((c) => `&copy=${encodeURIComponent(c)}`).join("");
+  const res = await action({
+    request: new Request(`https://local.test/local/recovery?id=${encodeURIComponent(id)}${q}`, { method: "DELETE" }),
+    context,
+    params: {},
+  } as Parameters<typeof action>[0]);
+  return (await res.json()) as { binned?: string[]; kept?: string[]; error?: string };
+}
+
+describe("settled recovery copies: listed, and binned only while the file holds their text", () => {
+  const SETTLED = "/notes/report (unsaved 2026-11-20 0915).md";
+  const OPEN = "/notes/report (unsaved 2026-11-20 0930).md";
+
+  beforeEach(() => {
+    fs.files.clear();
+    fs.writes.length = 0;
+    fs.trashed.length = 0;
+    file("/notes/report.md", "# Report\n\nagreed text\n");
+    file(SETTLED, "# Report\r\n\r\nagreed text\r\n");
+    file(OPEN, "# Report\n\nsomething only the copy holds\n");
+  });
+
+  it("lists the copies beside the file, each saying whether the file now holds its text", async () => {
+    file("/notes/report2 (unsaved 2026-11-20 0915).md", "# Report\n\nagreed text\n");
+    file("/notes/other.md", "# Report\n\nagreed text\n");
+    const r = await list();
+    expect(r.copies).toEqual(
+      expect.arrayContaining([
+        { id: pathToId(SETTLED), name: "report (unsaved 2026-11-20 0915).md", settled: true },
+        { id: pathToId(OPEN), name: "report (unsaved 2026-11-20 0930).md", settled: false },
+      ]),
+    );
+    expect(r.copies).toHaveLength(2);
+  });
+
+  it("bins a copy whose text the file holds, to the trash and nowhere else", async () => {
+    const r = await bin([pathToId(SETTLED)]);
+    expect(r).toEqual({ binned: ["report (unsaved 2026-11-20 0915).md"], kept: [] });
+    expect(fs.trashed).toEqual(["report (unsaved 2026-11-20 0915).md"]);
+    expect(fs.files.has(pathToId(OPEN))).toBe(true);
+  });
+
+  it("keeps a copy that holds anything the file does not, even when asked to bin it", async () => {
+    const r = await bin([pathToId(OPEN)]);
+    expect(r).toEqual({ binned: [], kept: ["report (unsaved 2026-11-20 0930).md"] });
+    expect(fs.trashed).toHaveLength(0);
+  });
+
+  it("checks again at the moment of binning: a file that moved since the list keeps the copy", async () => {
+    expect((await list()).copies?.find((c) => c.id === pathToId(SETTLED))?.settled).toBe(true);
+    file("/notes/report.md", "# Report\n\nagreed text, then edited by an agent\n");
+    const r = await bin([pathToId(SETTLED)]);
+    expect(r.binned).toEqual([]);
+    expect(fs.trashed).toHaveLength(0);
+  });
+
+  it("bins nothing that is not a recovery copy of this file, whatever its text", async () => {
+    file("/notes/other.md", "# Report\n\nagreed text\n");
+    file("/notes/report2 (unsaved 2026-11-20 0915).md", "# Report\n\nagreed text\n");
+    const r = await bin([DOC, pathToId("/notes/other.md"), pathToId("/notes/report2 (unsaved 2026-11-20 0915).md")]);
+    expect(r.binned).toEqual([]);
+    expect(fs.trashed).toHaveLength(0);
+    expect(fs.files.has(DOC)).toBe(true);
+  });
+
+  it("bins nothing when no copy is named", async () => {
+    const r = await bin([]);
+    expect(r.binned).toEqual([]);
+    expect(fs.trashed).toHaveLength(0);
   });
 });

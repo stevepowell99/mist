@@ -20,6 +20,11 @@ class FakeDisk {
   refuseNext = false;
   /** POSTs to fail as a network error, as while the service restarts. */
   downFor = 0;
+  /** Recovery copies beside the file, as /local/recovery lists them. */
+  copies: { id: string; name: string; settled: boolean }[] = [];
+  /** The copy ids each bin request named. */
+  binRequests: string[][] = [];
+  lists = 0;
 
   constructor(text: string) {
     this.text = text;
@@ -77,7 +82,18 @@ beforeEach(() => {
       disk.set(body);
       return Response.json({ version: disk.version });
     }
-    if (url.pathname === "/local/recovery") return Response.json({ saved: "copy.md" });
+    if (url.pathname === "/local/recovery" && init?.method === "DELETE") {
+      const asked = url.searchParams.getAll("copy");
+      disk.binRequests.push(asked);
+      const binned = disk.copies.filter((c) => asked.includes(c.id) && c.settled);
+      disk.copies = disk.copies.filter((c) => !binned.includes(c));
+      return Response.json({ binned: binned.map((c) => c.name), kept: [] });
+    }
+    if (url.pathname === "/local/recovery" && init?.method === "POST") return Response.json({ saved: "copy.md" });
+    if (url.pathname === "/local/recovery") {
+      disk.lists += 1;
+      return Response.json({ copies: disk.copies });
+    }
     if (url.searchParams.has("stat")) return Response.json({ version: disk.version });
     return Response.json({ text: disk.text, version: disk.version });
   });
@@ -327,5 +343,60 @@ describe("useFileSync", () => {
 
     expect(offers).toHaveLength(0);
     expect(buf.held()).toBe(body + "z");
+  });
+
+  describe("recovery copies beside the file", () => {
+    const A = { id: "lf_a", name: "test (unsaved 2026-11-20 0915).md" };
+    const B = { id: "lf_b", name: "test (unsaved 2026-11-20 0930).md" };
+
+    it("lists the settled copies once the file is open, and only those", async () => {
+      disk.copies = [{ ...A, settled: true }, { ...B, settled: false }];
+      const { result } = mount(plainBuffer());
+      await waitFor(() => expect(result.current.settled).toEqual([A]));
+    });
+
+    it("bins only the settled copies it was shown, then lists again", async () => {
+      disk.copies = [{ ...A, settled: true }, { ...B, settled: false }];
+      const { result } = mount(plainBuffer());
+      await waitFor(() => expect(result.current.settled).toEqual([A]));
+
+      let outcome: Awaited<ReturnType<typeof result.current.binSettled>> = null;
+      await act(async () => {
+        outcome = await result.current.binSettled();
+      });
+
+      expect(disk.binRequests).toEqual([[A.id]]);
+      expect(outcome).toEqual({ binned: [A.name], kept: [] });
+      expect(result.current.settled).toEqual([]);
+      expect(disk.copies.map((c) => c.id)).toEqual([B.id]);
+    });
+
+    it("looks again after a save while a copy is beside the file", async () => {
+      disk.copies = [{ ...B, settled: false }];
+      const buf = plainBuffer();
+      const { result } = mount(buf);
+      await waitFor(() => expect(result.current.ready).toBe(true));
+      await waitFor(() => expect(disk.lists).toBe(1));
+
+      // The user types the copy's text back in; once saved, the copy keeps nothing.
+      disk.copies = [{ ...B, settled: true }];
+      buf.type("one\ntwo\nthree\nand the paragraph from the copy\n");
+      await act(async () => {
+        await result.current.save();
+      });
+
+      await waitFor(() => expect(result.current.settled).toEqual([B]));
+    });
+
+    it("does not list again after a save when there were no copies", async () => {
+      const buf = plainBuffer();
+      const { result } = mount(buf);
+      await waitFor(() => expect(disk.lists).toBe(1));
+      buf.type("one\ntwo\nthree\nfour\n");
+      await act(async () => {
+        await result.current.save();
+      });
+      expect(disk.lists).toBe(1);
+    });
   });
 });
