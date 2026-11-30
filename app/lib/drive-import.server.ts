@@ -6,19 +6,42 @@ import { getDriveAccessToken, driveGetMeta, parseDriveFileId } from "~/lib/googl
 import type { DriveMeta } from "~/shared/types";
 import { stripMistBanner } from "~/shared/mist-banner";
 import { fileAccessRole } from "~/lib/drive-access.server";
+import { internalHeaders } from "~/lib/doc-resolve.server";
 
 /**
- * Open a Google Drive markdown file into a new gmist room, seeded from the
- * file's current content and bound to it for write-back. Drive only: a local
- * file has no room, and /open redirects straight to it. Shared by the POST /drive/import
- * route (the in-app quick-open / sidebar) and the GET /open route (a direct
- * deep-link from an external tool, e.g. TagFox). The caller does the session gate
- * (openDriveRequest) and passes the signed-in user's email; the file's own Drive
- * sharing decides the role (writer -> edit link, commenter/reader -> suggest link).
+ * Open a Google Drive markdown file in its gmist room, bound to the file for
+ * write-back. Drive only: a local file has no room, and /open redirects
+ * straight to it. Shared by the POST /drive/import route (the in-app
+ * quick-open / sidebar) and the GET /open route (a direct deep-link from an
+ * external tool, e.g. TagFox). The caller does the session gate
+ * (openDriveRequest) and passes the signed-in user's email; the file's own
+ * Drive sharing decides the role (writer -> edit link, commenter/reader ->
+ * suggest link).
+ *
+ * One room per file. The room's id is derived from the file id
+ * (`roomIdForDriveFile`), so every open of a file, by anyone, reaches the same
+ * room and the same share links. The first open creates the room, seeded from
+ * the file; a later one gets the existing room's links and refreshes the file's
+ * name and folder, and the room reconciles its text with Drive when someone
+ * connects. Should that id already hold a room that is not this file's, the
+ * open gets a room of its own instead.
  */
 export type ImportToRoomResult =
   | { ok: true; url: string; role: "edit" | "suggest" }
   | { ok: false; error: string; status: number };
+
+const ROOM_ID_CHARS = "abcdefghijklmnopqrstuvwxyz0123456789";
+
+/** The room a Drive file opens in: eight characters, the shape of every room
+ *  id, taken from a SHA-256 of the file id. */
+export async function roomIdForDriveFile(fileId: string): Promise<string> {
+  const digest = new Uint8Array(
+    await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`gmist drive room:${fileId}`)),
+  );
+  let id = "";
+  for (let i = 0; i < 8; i++) id += ROOM_ID_CHARS[digest[i] % ROOM_ID_CHARS.length];
+  return id;
+}
 
 export async function importDriveFileToRoom(
   env: Env,
@@ -49,20 +72,31 @@ export async function importDriveFileToRoom(
     return { ok: false, error: err instanceof Error ? err.message : "Drive read failed", status: 502 };
   }
 
-  const id = generateDocumentId();
-  const stub = await getAgentByName(env.DocumentAgent, id);
   const { body, threads, frontmatter } = deserializeThreads(content);
-  const res = await stub.fetch(
-    new Request("https://do/", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      // The editor body carries the file's own YAML frontmatter (mist: block
-      // removed); save folds threads back into mist: on commit. driveVersion is
-      // the file's headRevisionId at open, the baseline for conditional writes so
-      // a live save never clobbers a change made in Obsidian/Drive.
-      body: JSON.stringify({ content: serializeThreads(body, [], frontmatter), threads, drive, driveVersion }),
-    }),
-  );
+  // The editor body carries the file's own YAML frontmatter (mist: block
+  // removed); save folds threads back into mist: on commit. driveVersion is
+  // the revision the seed was read at. Sent as the Worker (internalHeaders):
+  // the room accepts a Drive binding from nobody else.
+  const seed = JSON.stringify({ content: serializeThreads(body, [], frontmatter), threads, drive, driveVersion });
+  const post = async (id: string) => {
+    const stub = await getAgentByName(env.DocumentAgent, id);
+    return stub.fetch(
+      new Request("https://do/", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...internalHeaders(env) },
+        body: seed,
+      }),
+    );
+  };
+
+  let id = await roomIdForDriveFile(fileId);
+  let res = await post(id);
+  // 409: the id holds a room that is not this file's (bound to nothing, or to
+  // another file). This open gets a room of its own, as every open once did.
+  if (res.status === 409) {
+    id = generateDocumentId();
+    res = await post(id);
+  }
   if (!res.ok) return { ok: false, error: "failed to create document", status: 502 };
 
   const { editKey, suggestKey } = (await res.json()) as { editKey: string; suggestKey: string };

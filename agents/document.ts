@@ -868,11 +868,28 @@ class DocumentAgent extends Agent {
         }
       }
 
+      // Only the Worker may bind a room to a Drive file: it does so after the
+      // file's own sharing has admitted the person opening it.
+      const internal = this.isInternal(request);
       const existsRows = this.sql<{ value: ArrayBuffer }>`
         SELECT value FROM doc_state WHERE key = 'exists'
       `;
       if (existsRows.length > 0) {
-        // Creation is one-shot: re-posting an existing id must not leak its keys
+        // The Worker reopening the Drive file this room is bound to: one room
+        // per file, so hand back its links and refresh the file's name and
+        // folder, which change when it is renamed or moved. The room's text is
+        // left alone; it reconciles with Drive when someone connects.
+        const bound = this.readStoredText("drive");
+        const d = body?.drive;
+        if (internal && d && bound && (JSON.parse(bound) as DriveMeta).fileId === d.fileId) {
+          this.storeText("drive", JSON.stringify({ fileId: d.fileId, name: d.name, folderId: d.folderId }));
+          const keys = this.ensureKeys();
+          this.logSync("reopen", d.name ?? d.fileId);
+          return new Response(JSON.stringify({ ok: true, ...keys, reused: true }), {
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        // Otherwise creation is one-shot: re-posting an existing id must not leak its keys
         return new Response(JSON.stringify({ ok: false, error: "document already exists" }), {
           status: 409,
           headers: { "Content-Type": "application/json" },
@@ -904,8 +921,8 @@ class DocumentAgent extends Agent {
       // If the request has a JSON body with content, populate the Yjs doc
       if (body) {
         try {
-          const bound = !!body.drive;
-          if (body.drive) {
+          const bound = !!body.drive && internal;
+          if (body.drive && internal) {
             const d = body.drive;
             this.storeText("drive", JSON.stringify({ fileId: d.fileId, name: d.name, folderId: d.folderId }));
             // The file's version at open: the revision the seed was read at.

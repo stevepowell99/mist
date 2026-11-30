@@ -73,6 +73,7 @@ Each line is a rule; the section of `docs/technical-architecture.md` named in it
 - **When the room and Drive have both changed, the editor asks which version to keep, case by case (Steve, 23 November 2026), and nothing is written to Drive until someone with the edit link chooses** (`VersionChooser`, enforced in the agent). The version not kept is saved alongside first, as `(drive copy …)` or `(gmist unsaved …)`; if that copy cannot be written, nothing is. A room with nothing unsaved takes an outside edit silently, but asks instead when Drive went back to a body it had saved or adopted, or shrank materially (local mode's `shouldOfferRatherThanTake`).
 - **`driveWrite` refuses a write without an expected revision, or when Drive reports none**, and reads the revision list back, so the text of an upload made between its check and its write is kept as a sibling.
 - **Every Drive read and write of a room runs through one chain** (`serial` in `agents/document.ts`); an open tab asks the room to look at Drive every 20 seconds, backing off to two minutes (`useQuietPoll`).
+- **One room per Drive file.** Its id comes from the file id (`roomIdForDriveFile`), so every open reaches the same room and share links stay valid; only the Worker may bind a room to a file (`INTERNAL_HEADER` on the create POST).
 - **The unsaved badge baselines against the editor's own serialization, never the relay's stored file bytes**, and is gated on `userEdited`; the agent sends no connect-time `committed`.
 - **The save/dirty machinery refactor is PARKED.** Do not start it without a reason, and then integration tests first.
 - **The `Y.Text` body is LF-only, and a CRLF file must not convert to LF on save.** Canonicalise CRLF to LF wherever content enters (`driveRead`, the agent seed, `replaceBodyFromText`); `scripts/localfs-server.mjs` writes back in the endings the file already had. Never put verbatim CRLF into the `Y.Text`.
@@ -138,7 +139,7 @@ Reuse these; never re-inline or redefine them.
 ### Known limitation
 
 - Every comparison is on the body, so an outside edit to a Drive file's frontmatter alone is neither taken into its room nor protected from the room's next save.
-- Each open of a Drive file mints a new room, and the share link is per room (`xkTODO make open reuse the room per Drive file id.md`).
+- A room made with a random id before rooms were one per file is still bound to its file and saves to it beside the file's own room, under the same invariant.
 
 ## Authoring decks and documents
 

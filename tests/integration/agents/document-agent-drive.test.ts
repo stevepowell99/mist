@@ -420,4 +420,87 @@ describe("DocumentAgent on a Drive file", () => {
     });
   });
 
+  describe("one room per Drive file", () => {
+    async function open(fileId = FILE_ID) {
+      const { importDriveFileToRoom } = await import("../../../app/lib/drive-import.server");
+      return importDriveFileToRoom(ENV as never, fileId, "steve@example.com");
+    }
+    const roomOf = (url: string) => url.match(/^\/docs\/([a-z0-9]{8})\?k=(\w+)$/)!;
+
+    it("opening one file twice gives the same room and the same link", async () => {
+      makeFile(FILE_ID, A);
+      const first = await open();
+      const second = await open();
+      expect(first.ok && second.ok).toBe(true);
+      if (!first.ok || !second.ok) return;
+      expect(second.url).toBe(first.url);
+      expect(mockState.agents.size).toBe(1);
+    });
+
+    it("a commenter opening the file reaches the same room by its suggest link", async () => {
+      makeFile(FILE_ID, A);
+      const owner = await open();
+      h.role = "suggest";
+      const commenter = await open();
+      if (!owner.ok || !commenter.ok) throw new Error("open failed");
+      const [, ownerRoom, ownerKey] = roomOf(owner.url);
+      const [, commenterRoom, commenterKey] = roomOf(commenter.url);
+      expect(commenterRoom).toBe(ownerRoom);
+      expect(commenterKey).not.toBe(ownerKey);
+      expect(commenter.role).toBe("suggest");
+    });
+
+    it("a reopen after the file was renamed and moved updates the room's binding", async () => {
+      const f = makeFile(FILE_ID, A);
+      const first = await open();
+      if (!first.ok) throw new Error("open failed");
+      f.name = "renamed.md";
+      f.folderId = "folder-2";
+      await open();
+      const [, room, key] = roomOf(first.url);
+      const res = await (mockState.agents.get(room) as InstanceType<AgentClass>).onRequest(
+        new Request(`https://do/?k=${key}`),
+      );
+      const meta = (await res.json()) as { drive: { name: string; folderId: string } };
+      expect(meta.drive).toMatchObject({ name: "renamed.md", folderId: "folder-2" });
+    });
+
+    it("a reopen does not replace the room's text with Drive's: the room reconciles on connect", async () => {
+      const f = makeFile(FILE_ID, A);
+      const first = await open();
+      if (!first.ok) throw new Error("open failed");
+      editOutside(f, OUTSIDE);
+      await open();
+      const [, room] = roomOf(first.url);
+      expect(stored(room, "lastCommitMd")).toBe(A);
+    });
+
+    it("the file's room id taken by a room bound to nothing sends the open to a room of its own", async () => {
+      makeFile(FILE_ID, A);
+      const { roomIdForDriveFile } = await import("../../../app/lib/drive-import.server");
+      const taken = await roomIdForDriveFile(FILE_ID);
+      const squatter = newAgent(taken);
+      mockState.agents.set(taken, squatter);
+      await squatter.onRequest(new Request("https://do/", { method: "POST" }));
+
+      const result = await open();
+      if (!result.ok) throw new Error("open failed");
+      const [, room] = roomOf(result.url);
+      expect(room).not.toBe(taken);
+      expect(JSON.parse(stored(room, "drive")!)).toMatchObject({ fileId: FILE_ID });
+    });
+
+    it("a POST from outside the Worker cannot bind a room to a Drive file", async () => {
+      makeFile(FILE_ID, A);
+      const res = await agent.onRequest(
+        new Request("https://do/", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ content: "x", drive: { fileId: FILE_ID, name: "notes.md", folderId: "folder-1" } }),
+        }),
+      );
+      expect(res.status).toBe(200);
+      expect(stored("test-doc", "drive")).toBeNull();
+    });
+  });
 });
