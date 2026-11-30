@@ -16,4 +16,4 @@
 - **Suspects, untested**
   - keyboard focus taken from the editor when a second visitor joins (a panel or avatar re-render)
   - the test file itself: 56,000 characters, one 1,500-character line, broken markup from earlier runs, and Steve's own tab in the room
-- **Next:** if it recurs, read the printed focus state. Otherwise close this task after a few more runs without a miss, or move it to `xkLATER`; the old file is the remaining suspect.
+- **Next:** if it recurs, read the printed focus state and move this back to `xkTODO`. The old 56,000-character file is the remaining suspect.
