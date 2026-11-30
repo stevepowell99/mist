@@ -13,6 +13,8 @@ import { INTERNAL_HEADER, SHARING_TTL_MS } from "../app/shared/constants";
 import { quickHash } from "../app/shared/hash";
 import { stampDocId, isContaminated } from "../app/shared/doc-integrity";
 import { stripFrontmatter, deserializeThreads, serializeThreads } from "../app/lib/thread-serialization";
+import { bodyKey, saveAction, upstreamAction, type DivergeReason } from "../app/lib/room-sync";
+import type { OverwrittenRevision } from "../app/lib/google.server";
 
 /**
  * Durable Objects SQLite accepts Uint8Array for BLOB columns via the
@@ -36,9 +38,24 @@ const KEY_LENGTH = 24;
 // need this path.
 const SERVER_ORIGIN = "mist-server";
 
-// Don't re-read Drive on every reconnect storm; one check per this window is
-// enough to catch an external edit on reload.
+// Don't re-read Drive on every reconnect storm or every open tab's poll; one
+// check per this window is enough to catch an external edit.
 const UPSTREAM_CHECK_MS = 10_000;
+
+// How many bodies the room remembers having saved or adopted, to tell a revert
+// (Drive put back to one of them) from somebody's new work.
+const SEEN_CAP = 30;
+
+/** The divergence a room is holding its writes for, as stored and broadcast. */
+interface Divergence {
+  reason: DivergeReason;
+  /** Characters in Drive's body and in the room's, for the chooser. */
+  driveChars: number;
+  roomChars: number;
+}
+
+const isChangedUpstream = (err: unknown) => err instanceof Error && /changed upstream/.test(err.message);
+const errorText = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
 function generateSecretKey(): string {
   const bytes = new Uint8Array(KEY_LENGTH);
@@ -66,6 +83,15 @@ class DocumentAgent extends Agent {
    *  the Agents SDK connection id, so a close can only clear the right entries by
    *  remembering what that connection announced. */
   private clientsByConnection = new Map<string, Set<number>>();
+
+  /** The role a connection's key gave it, kept on the connection's own state,
+   *  which survives the object hibernating while the socket stays open.
+   *  Choosing which version to keep needs the edit link: a suggest-link visitor
+   *  cannot overwrite Drive, or replace the room's text, on everyone's behalf. */
+  private roleOf(connection: Connection): DocRole | null {
+    const state = connection.state as { role?: DocRole } | null | undefined;
+    return state?.role ?? null;
+  }
 
   private ensureInitialised(): { doc: Y.Doc; awareness: awarenessProtocol.Awareness } {
     if (this.doc && this.awareness) {
@@ -158,6 +184,17 @@ class DocumentAgent extends Agent {
     return rows.length > 0 ? new TextDecoder().decode(new Uint8Array(rows[0].value)) : null;
   }
 
+  private storeText(key: string, text: string): void {
+    this.sql`
+      INSERT INTO doc_state (key, value) VALUES (${key}, ${textBlob(text)})
+      ON CONFLICT(key) DO UPDATE SET value = excluded.value
+    `;
+  }
+
+  private deleteStored(key: string): void {
+    this.sql`DELETE FROM doc_state WHERE key = ${key}`;
+  }
+
   /** Append a sync event to the diagnostic trail, pruned to the last 200. */
   private logSync(event: string, detail = ""): void {
     try {
@@ -231,10 +268,12 @@ class DocumentAgent extends Agent {
     const { doc, awareness } = this.ensureInitialised();
 
     const k = new URL(ctx.request.url).searchParams.get("k");
-    if (!this.roleForKey(k)) {
+    const role = this.roleForKey(k);
+    if (!role) {
       connection.close(4403, "Invalid or missing key");
       return;
     }
+    connection.setState({ role });
 
     // Catch an external edit (Obsidian/Drive) made while the room was idle. A
     // fresh connect always re-reads Drive (the throttle only damps reconnect
@@ -246,11 +285,13 @@ class DocumentAgent extends Agent {
     // first put about a second of Drive latency in front of every open and
     // reload, for a change that is almost never there. Never let a Drive hiccup
     // break the connect.
-    this.logSync("open", this.roleForKey(k) ?? "");
+    this.logSync("open", role);
+    // A divergence already waiting for a choice is told to the newcomer at
+    // once, whatever the Drive check below finds or fails to find.
+    const waiting = this.readStoredText("diverged");
+    if (waiting) connection.send(JSON.stringify({ type: "diverged", ...(JSON.parse(waiting) as Divergence) }));
     this.lastUpstreamCheck = 0;
-    const upstream = this.checkUpstream(false).catch((err: unknown) => {
-      this.logSync("upstream-error", err instanceof Error ? err.message : "read failed");
-    });
+    const upstream = this.checkUpstream();
     // Keeps the object alive until the check settles; absent under test doubles.
     (this.ctx as { waitUntil?: (p: Promise<unknown>) => void } | undefined)?.waitUntil?.(upstream);
 
@@ -292,7 +333,7 @@ class DocumentAgent extends Agent {
       // JSON control messages. The connection already passed key validation in
       // onConnect, so any connected client may relay the serialized document
       // (it is the shared doc state everyone already sees).
-      await this.handleControl(message);
+      await this.handleControl(message, connection);
       return;
     }
 
@@ -368,24 +409,36 @@ class DocumentAgent extends Agent {
   }
 
   /**
-   * Handle JSON control messages. Currently a `doc` message carrying the
-   * serialized markdown of a Drive-backed document, which is written back to
-   * Drive on an explicit save (when `commitNow` is set).
+   * Handle JSON control messages from a connected editor:
+   *
+   *  - `doc`: the serialized document, written to Drive on an explicit save
+   *    (`commitNow`); relayed content without it is ignored.
+   *  - `check`: look at Drive now (an open tab's poll), throttled per room.
+   *  - `keep` / `pull`: the person's choice when the room and Drive disagree,
+   *    keep this room's version or load Drive's. Edit link only.
    */
-  private async handleControl(raw: string) {
+  private async handleControl(raw: string, connection: Connection) {
     let msg: { type?: string; content?: string; commitNow?: boolean };
     try {
       msg = JSON.parse(raw) as typeof msg;
     } catch {
       return;
     }
-    // Explicit user reload: take the Drive version even if the body diverged.
+    const editor = this.roleOf(connection) === "edit";
+    if (msg.type === "check") {
+      await this.checkUpstream();
+      return;
+    }
     if (msg.type === "pull") {
-      try {
-        await this.checkUpstream(true);
-      } catch {
-        // best-effort; the client can retry
-      }
+      if (!editor) return;
+      const content = typeof msg.content === "string" ? msg.content : undefined;
+      await this.serial(() => this.takeDrive(content));
+      return;
+    }
+    if (msg.type === "keep") {
+      if (!editor || typeof msg.content !== "string") return;
+      const content = msg.content;
+      await this.serial(() => this.keepRoom(content));
       return;
     }
     if (msg.type !== "doc" || typeof msg.content !== "string") return;
@@ -396,10 +449,7 @@ class DocumentAgent extends Agent {
     // corrupted vault files, so relayed content without commitNow is ignored.
     if (!msg.commitNow) return;
 
-    this.sql`
-      INSERT INTO doc_state (key, value) VALUES ('pendingMd', ${textBlob(msg.content)})
-      ON CONFLICT(key) DO UPDATE SET value = excluded.value
-    `;
+    this.storeText("pendingMd", msg.content);
     await this.commitPending();
   }
 
@@ -458,147 +508,182 @@ class DocumentAgent extends Agent {
     );
   }
 
+  /* ---------------------------------------------------------------- */
+  /*  The room and its Drive file                                      */
+  /* ---------------------------------------------------------------- */
+  //
+  // One invariant: the room writes to Drive only when Drive's body at write
+  // time equals the body the room last adopted or saved (`lastCommitMd`), so
+  // a write never replaces text the room has not seen. The baseline moves only
+  // to text the room then holds: one it adopted, one it saved, or Drive's when
+  // Drive's body is the room's or the baseline's own. When the room and Drive
+  // have both changed, nothing is written to Drive until a person with the
+  // edit link chooses which version to keep, and the version not kept is saved
+  // alongside first; when that copy cannot be written, nothing happens. The
+  // decisions themselves are in `app/lib/room-sync.ts`.
+
+  // Every Drive read and write of this room runs through this chain, one at a
+  // time: a check that read Drive before a save landed must not act on the old
+  // text afterwards, and two saves must not both write against one revision.
+  private driveChain: Promise<void> = Promise.resolve();
+
+  private serial(task: () => Promise<void>): Promise<void> {
+    const run = this.driveChain.then(task).catch((err: unknown) => {
+      this.logSync("drive-error", errorText(err));
+    });
+    this.driveChain = run;
+    return run;
+  }
+
+  /** `bodyKey`s of the bodies this room has saved or adopted, newest last. */
+  private seenBodies(): Set<string> {
+    try {
+      return new Set(JSON.parse(this.readStoredText("seenBodies") ?? "[]") as string[]);
+    } catch {
+      return new Set();
+    }
+  }
+
+  private rememberBody(text: string): void {
+    const key = bodyKey(text);
+    const list = [...this.seenBodies()].filter((k) => k !== key);
+    list.push(key);
+    this.storeText("seenBodies", JSON.stringify(list.slice(-SEEN_CAP)));
+  }
+
+  /** Agree with Drive at `text`/`version`. Only for text the room holds. */
+  private setBaseline(text: string, version: string | null): void {
+    if (version) this.storeText("driveVersion", version);
+    this.storeText("lastCommitMd", text);
+    this.rememberBody(text);
+  }
+
+  /** Bring Drive's text into the room, in the shape it was seeded in: the
+   *  file's own frontmatter verbatim (its `mist:` block removed, since threads
+   *  live in the map), then the body. */
+  private adopt(text: string, version: string | null, why: string): void {
+    const d = deserializeThreads(text);
+    this.replaceBodyFromText(serializeThreads(d.body, [], d.frontmatter));
+    this.setBaseline(text, version);
+    this.logSync("adopt-drive", `${why}; ${d.body.length} chars`);
+    this.broadcast(JSON.stringify({ type: "reloaded", hash: quickHash(d.body) }));
+  }
+
+  private recordSaved(text: string, version: string | null): void {
+    this.setBaseline(text, version);
+    // broadcast() is the agents framework's send-to-all-connections helper.
+    this.broadcast(JSON.stringify({ type: "committed", hash: quickHash(text) }));
+  }
+
+  /** Hold writes and ask: the room and Drive disagree. The baseline stays
+   *  where it was, so every save is refused until the person chooses. */
+  private markDiverged(reason: DivergeReason, driveText: string, roomText: string): void {
+    const divergence: Divergence = {
+      reason,
+      driveChars: stripFrontmatter(driveText).length,
+      roomChars: stripFrontmatter(roomText).length,
+    };
+    const stored = JSON.stringify(divergence);
+    // An open tab's poll finds the same divergence every few minutes; everyone
+    // connected was told already, and a newcomer is told on connect.
+    if (this.readStoredText("diverged") === stored) return;
+    this.storeText("diverged", stored);
+    this.logSync("diverged", `${reason}; drive ${divergence.driveChars} chars, room ${divergence.roomChars}; nothing written`);
+    this.broadcast(JSON.stringify({ type: "diverged", ...divergence }));
+  }
+
+  /** The room and Drive agree again; tell everyone who was asked. */
+  private clearDiverged(): void {
+    if (this.readStoredText("diverged") == null) return;
+    this.deleteStored("diverged");
+    this.logSync("in-sync", "drive and the room agree again");
+    this.broadcast(JSON.stringify({ type: "in-sync" }));
+  }
+
+  /** A save that did not happen, said to everyone in the room. */
+  private saveError(message: string): void {
+    this.logSync("save-error", message);
+    this.broadcast(JSON.stringify({ type: "save-error", message }));
+  }
+
   /**
-   * Reconcile the open doc with the backend file (#9). If the file changed
-   * upstream (edited in Obsidian/Drive) since this session's baseline, pull the
-   * new content in when the body has no unsaved local edits, so an external edit
-   * appears in the editor. If there are local edits as well, leave both and tell
-   * the client (it shows a reload affordance) rather than discarding either.
-   * `force` pulls regardless, for an explicit user reload.
+   * Look at Drive and reconcile the room with it (#9): take an outside edit
+   * when that loses nothing here, and hold writes and ask when it would. Runs
+   * on every connect and on an open tab's poll, throttled per room.
    */
-  private async checkUpstream(force: boolean): Promise<void> {
+  private checkUpstream(): Promise<void> {
+    return this.serial(() => this.lookAtDrive());
+  }
+
+  private async lookAtDrive(): Promise<void> {
     if (this.isContaminated()) return;
     const now = Date.now();
-    if (!force && now - this.lastUpstreamCheck < UPSTREAM_CHECK_MS) return;
+    if (now - this.lastUpstreamCheck < UPSTREAM_CHECK_MS) return;
     this.lastUpstreamCheck = now;
 
     const bound = this.backendFor();
     if (!bound) return;
-
-    const { text, version } = await bound.backend.read();
-    const known = this.readStoredText("driveVersion");
-    if (!force && version && version === known) return; // already current
-
-    const body = this.doc!.getText("body");
-    const local = body.toString();
-    const base = this.readStoredText("lastCommitMd");
-    // Compare the BODY only (frontmatter stripped). The editor body carries no
-    // `mist:` threads block, and serializeThreads YAML-reformats the whole
-    // frontmatter whenever a doc has comments, so a saved file differs from the
-    // editor text in the frontmatter even when the body is untouched. Comparing
-    // whole files therefore made every external edit look like an unsaved-local
-    // edit, so it forked the change aside (the "drive copy" siblings) instead of
-    // adopting it. The body is the real signal for "did the content change"; the
-    // frontmatter round-trips separately. headRevisionId cannot order revisions
-    // (a stale re-upload stamps a new id), so the body equality is what decides.
-    const driveBody = stripFrontmatter(text);
-    const localBody = stripFrontmatter(local);
-    const noLocalEdits = base != null && localBody === stripFrontmatter(base);
-
-    const setBaseline = () => {
-      if (version) {
-        this.sql`
-          INSERT INTO doc_state (key, value) VALUES ('driveVersion', ${textBlob(version)})
-          ON CONFLICT(key) DO UPDATE SET value = excluded.value
-        `;
-      }
-      this.sql`
-        INSERT INTO doc_state (key, value) VALUES ('lastCommitMd', ${textBlob(text)})
-        ON CONFLICT(key) DO UPDATE SET value = excluded.value
-      `;
-    };
-
-    // Bring Drive's content into the editor in the SAME shape it was seeded in:
-    // the file's own frontmatter verbatim (its `mist:` block removed, threads live
-    // in the map), then the body. So an adopt never leaks the mist YAML into the
-    // editor and the body stays comparable to Drive on the next check.
-    const adopt = (why: string) => {
-      const d = deserializeThreads(text);
-      this.replaceBodyFromText(serializeThreads(d.body, [], d.frontmatter));
-      setBaseline();
-      this.logSync("adopt-drive", `${why}; ${d.body.length} chars`);
-      this.broadcast(JSON.stringify({ type: "reloaded", hash: quickHash(d.body) }));
-    };
-
-    if (localBody === driveBody) {
-      // Body already matches Drive; just re-anchor the baseline.
-      setBaseline();
-      return;
-    }
-
-    // Explicit user reload ("Load Drive version"). If the editor holds unsaved
-    // edits, snapshot them to a sibling FIRST, so the reload can never destroy
-    // work the user chose to overwrite.
-    if (force) {
-      if (!noLocalEdits) {
-        try {
-          await bound.backend.saveSibling?.(local, "gmist unsaved");
-        } catch {
-          // best-effort snapshot; do not block the reload on it
+    try {
+      // The one shortcut the content rule allows: the revision the room agreed
+      // on is still Drive's head, so Drive holds the baseline's bytes.
+      const known = this.readStoredText("driveVersion");
+      if (known && bound.backend.version) {
+        const head = await bound.backend.version();
+        if (head === known) {
+          this.clearDiverged();
+          return;
         }
       }
-      adopt("forced reload");
-      return;
+      const { text, version } = await bound.backend.read();
+      this.reconcile(text, version);
+    } catch (err) {
+      this.logSync("upstream-error", errorText(err));
     }
-
-    if (noLocalEdits) {
-      // Drive's body differs and nothing is unsaved here, so Drive is the live
-      // truth (the doc was last left saved; it was edited elsewhere since). Safe
-      // to adopt without asking: our content is itself a Drive revision, so
-      // Drive's own version history is the backstop, with no sibling clutter.
-      adopt("clean reopen, drive newer");
-      return;
-    }
-
-    // Drive's body equals our OWN last save (just with a new revision id): this is
-    // a Drive-for-Desktop re-upload churn, not an independent external edit. The
-    // editor's unsaved edits sit on top of that same baseline, so there is no
-    // third version to preserve. Re-anchor to the new revision and keep editing;
-    // forking here is what littered the folder with identical "drive copy"
-    // siblings on every reconnect during a churn. (Mirror of doCommit's churn
-    // recovery, which the connect-time path was missing.)
-    if (base != null && driveBody === stripFrontmatter(base)) {
-      setBaseline();
-      this.logSync("churn-reanchored", "drive == last save, new revision id; kept editor");
-      return;
-    }
-
-    // Unsaved edits here AND Drive's body is a genuine THIRD version (differs from
-    // both the editor and our last save): keep the live editor, preserve the
-    // incoming Drive version as a sibling so nothing is lost, re-anchor to the
-    // current Drive version so our own save lands, and tell the client.
-    let savedAs: string | null = null;
-    try {
-      savedAs = (await bound.backend.saveSibling?.(text, "drive copy")) ?? null;
-    } catch {
-      // best-effort: even if the sibling write fails we must not overwrite.
-    }
-    setBaseline();
-    this.logSync("conflict-fork", `unsaved edits + drive diverged; forked to ${savedAs ?? "(failed)"}`);
-    this.broadcast(JSON.stringify({ type: "forked", name: savedAs }));
   }
 
-  // Commits are serialised through this chain so two saves never race. Without
-  // it, a manual save and the auto-save firing with identical content both read
-  // the same baseline version, both write conditionally on it, and the second
-  // write is rejected as "changed upstream" (the first bumped the version),
-  // a false conflict that latches on the client and pauses all auto-save.
-  private commitChain: Promise<void> = Promise.resolve();
+  private reconcile(text: string, version: string | null): void {
+    const room = this.doc!.getText("body").toString();
+    const base = this.readStoredText("lastCommitMd");
+    const action = upstreamAction({ room, base, drive: text, seen: this.seenBodies() });
+    switch (action.kind) {
+      case "current": {
+        // Drive's body is the baseline's under a new revision id: Drive for
+        // Desktop re-uploading what the room saved. Nothing to keep.
+        const moved = version !== this.readStoredText("driveVersion");
+        this.setBaseline(text, version);
+        if (moved) this.logSync("churn-reanchored", "drive body unchanged, new revision id");
+        this.clearDiverged();
+        return;
+      }
+      case "matches-room":
+        this.setBaseline(text, version);
+        this.logSync("reanchored", "drive now holds the room's body");
+        this.clearDiverged();
+        return;
+      case "adopt":
+        this.adopt(text, version, "drive changed, nothing unsaved here");
+        this.clearDiverged();
+        return;
+      case "ask":
+        this.markDiverged(action.reason, text, room);
+        return;
+    }
+  }
 
   private commitPending(): Promise<void> {
-    // catch keeps the chain alive: one failed commit must not block later ones.
-    this.commitChain = this.commitChain.then(() => this.doCommit()).catch(() => {});
-    return this.commitChain;
+    return this.serial(() => this.doCommit());
   }
 
+  /** Write the pending save, if Drive still holds the baseline's body. */
   private async doCommit(): Promise<void> {
     // Only ever reached via an explicit save (handleControl requires commitNow).
-    // The doc resets per id (keyed provider + SPA nav), so a save writes this
-    // doc's own content, and the frontmatter round-trips verbatim. No banner is
-    // injected, to keep saved files faithful.
+    // The pending text is consumed here, written or not: a refused save must
+    // never be written later by something that finds it lying in storage.
     const pending = this.readStoredText("pendingMd");
     if (pending == null) return;
-    if (this.readStoredText("lastCommitMd") === pending) {
+    this.deleteStored("pendingMd");
+    const base = this.readStoredText("lastCommitMd");
+    if (base === pending) {
       // Nothing to write (e.g. the client is re-saving content we just pulled
       // from Drive). Confirm it as saved so the client clears its unsaved badge.
       this.broadcast(JSON.stringify({ type: "committed", hash: quickHash(pending) }));
@@ -608,58 +693,164 @@ class DocumentAgent extends Agent {
     const bound = this.backendFor();
     if (!bound) return; // commit-back not configured on this server
 
-    const recordSaved = (version: string | null) => {
-      this.sql`
-        INSERT INTO doc_state (key, value) VALUES ('lastCommitMd', ${textBlob(pending)})
-        ON CONFLICT(key) DO UPDATE SET value = excluded.value
-      `;
-      if (version) {
-        this.sql`
-          INSERT INTO doc_state (key, value) VALUES ('driveVersion', ${textBlob(version)})
-          ON CONFLICT(key) DO UPDATE SET value = excluded.value
-        `;
+    // Read Drive, decide on its body, then write conditionally on the revision
+    // just read. A refusal from the write means Drive moved in between: look
+    // once more, since it may be a re-upload of our own text.
+    for (let attempt = 1; ; attempt++) {
+      let drive: { text: string; version: string | null };
+      try {
+        drive = await bound.backend.read();
+      } catch (err) {
+        this.saveError(`Could not read the file from Drive, so nothing was saved (${errorText(err)}).`);
+        return;
       }
-      // broadcast() is the agents framework's send-to-all-connections helper.
-      this.broadcast(JSON.stringify({ type: "committed", hash: quickHash(pending) }));
-    };
+      const action = saveAction({ pending, base, drive: drive.text, seen: this.seenBodies() });
+      if (action.kind === "ask") {
+        this.markDiverged(action.reason, drive.text, pending);
+        return;
+      }
+      try {
+        const written = await bound.backend.write(pending, drive.version, `Update ${bound.label} via mist`);
+        await this.keepOverwritten(bound.backend, written.overwritten, [base, pending, drive.text]);
+        this.recordSaved(pending, written.version);
+        this.logSync("save", `${stripFrontmatter(pending).length} chars to Drive`);
+        this.clearDiverged();
+        return;
+      } catch (err) {
+        if (attempt < 2 && isChangedUpstream(err)) {
+          this.logSync("save-raced", "drive moved between the check and the write; looking again");
+          continue;
+        }
+        this.saveError(`Could not save to Drive (${errorText(err)}).`);
+        return;
+      }
+    }
+  }
 
-    // Write conditionally on the version we last saw, so a genuine edit made in
-    // Obsidian/Drive while a session is open is never clobbered.
-    const expected = this.readStoredText("driveVersion");
-    try {
-      const { version } = await bound.backend.write(pending, expected, `Update ${bound.label} via mist`);
-      recordSaved(version);
-      this.logSync("save", `${stripFrontmatter(pending).length} chars to Drive`);
+  /**
+   * Keep the text of any revision a write replaced unchecked: one that landed
+   * between the write's check and its upload. Our own text re-uploaded is not
+   * kept, since nothing would be lost; anything else goes alongside, as a
+   * divergence's other version would.
+   */
+  private async keepOverwritten(
+    backend: DocBackend,
+    overwritten: OverwrittenRevision[] | null | undefined,
+    known: (string | null)[],
+  ): Promise<void> {
+    if (overwritten === undefined) return; // the backend checks and writes in one step
+    if (overwritten === null) {
+      this.logSync("write-unverified", "could not read the revision list back to check nothing landed during the write");
       return;
-    } catch (err) {
-      if (!(err instanceof Error && /changed upstream/.test(err.message))) {
-        this.logSync("save-error", err instanceof Error ? err.message : "");
-        return;
-      }
     }
+    const knownBodies = new Set(known.filter((t): t is string => t != null).map((t) => stripFrontmatter(t)));
+    const seen = this.seenBodies();
+    for (const r of overwritten) {
+      if (knownBodies.has(stripFrontmatter(r.text)) || seen.has(bodyKey(r.text))) continue;
+      let name: string | null = null;
+      try {
+        name = (await backend.saveSibling?.(r.text, "drive copy")) ?? null;
+      } catch {
+        name = null;
+      }
+      this.logSync(
+        "race-kept",
+        name
+          ? `revision ${r.revision} landed during the write; kept as ${name}`
+          : `revision ${r.revision} landed during the write and could not be kept alongside; it is in Drive's version history`,
+      );
+      this.broadcast(JSON.stringify({ type: "kept", side: "drive", name }));
+    }
+  }
 
-    // The revision id moved underneath us. Distinguish a genuine external edit
-    // from a FALSE conflict: Google Drive for Desktop re-uploads our own save and
-    // stamps a new revision id on identical content (headRevisionId cannot order
-    // revisions), which would otherwise block every save with no one editing.
-    // Compare the BODY: if upstream equals our last save, it is our own content
-    // re-stamped, so re-anchor to the new version and write our pending (one
-    // retry). Only a real body divergence stays a conflict.
+  /**
+   * Keep this room's version: write it to Drive, saving Drive's version
+   * alongside first. If that copy cannot be written, nothing is.
+   */
+  private async keepRoom(content: string): Promise<void> {
+    const bound = this.backendFor();
+    if (!bound) return;
+    let drive: { text: string; version: string | null };
     try {
-      const { text: driveText, version: driveVer } = await bound.backend.read();
-      const baseline = this.readStoredText("lastCommitMd");
-      if (baseline != null && stripFrontmatter(driveText) === stripFrontmatter(baseline)) {
-        const { version } = await bound.backend.write(pending, driveVer, `Update ${bound.label} via mist`);
-        recordSaved(version);
-        this.logSync("save", `${stripFrontmatter(pending).length} chars (recovered from a re-upload churn)`);
+      drive = await bound.backend.read();
+    } catch (err) {
+      this.saveError(`Could not read the file from Drive, so nothing was saved (${errorText(err)}).`);
+      return;
+    }
+    // Drive's version needs keeping unless it is this text already, or one the
+    // room has itself saved or adopted (then Drive's history holds it anyway).
+    const driveHasNew =
+      stripFrontmatter(drive.text) !== stripFrontmatter(content) && !this.seenBodies().has(bodyKey(drive.text));
+    let name: string | null = null;
+    if (driveHasNew) {
+      try {
+        name = (await bound.backend.saveSibling?.(drive.text, "drive copy")) ?? null;
+      } catch {
+        name = null;
+      }
+      if (!name) {
+        this.saveError("Drive's version could not be saved alongside, so this version was not written. Nothing has changed.");
         return;
       }
-      this.logSync("save-conflict", "drive body genuinely diverged; left pending");
-      this.broadcast(JSON.stringify({ type: "conflict" }));
-    } catch (err) {
-      this.logSync("save-conflict", err instanceof Error ? err.message : "recheck failed");
-      this.broadcast(JSON.stringify({ type: "conflict" }));
     }
+    try {
+      const written = await bound.backend.write(content, drive.version, `Update ${bound.label} via mist`);
+      await this.keepOverwritten(bound.backend, written.overwritten, [content, drive.text]);
+      this.deleteStored("pendingMd");
+      this.recordSaved(content, written.version);
+      this.logSync("keep-room", name ? `kept the room's version; drive's saved as ${name}` : "kept the room's version");
+      this.clearDiverged();
+      if (name) this.broadcast(JSON.stringify({ type: "kept", side: "drive", name }));
+    } catch (err) {
+      this.saveError(
+        isChangedUpstream(err)
+          ? "Drive changed again while this version was being saved, so it was not written. Choose again."
+          : `Could not save to Drive (${errorText(err)}).`,
+      );
+      this.lastUpstreamCheck = 0;
+      await this.lookAtDrive();
+    }
+  }
+
+  /**
+   * Load Drive's version into the room, saving the room's version alongside
+   * first when it holds anything Drive does not. If that copy cannot be
+   * written, the room is left as it was. `content` is the editor's full
+   * serialization (comments included); without it the room's body is kept.
+   */
+  private async takeDrive(content: string | undefined): Promise<void> {
+    const bound = this.backendFor();
+    if (!bound) return;
+    let drive: { text: string; version: string | null };
+    try {
+      drive = await bound.backend.read();
+    } catch (err) {
+      this.saveError(`Could not read the file from Drive, so nothing was loaded (${errorText(err)}).`);
+      return;
+    }
+    const snapshot = content ?? this.doc!.getText("body").toString();
+    const base = this.readStoredText("lastCommitMd");
+    const body = stripFrontmatter(snapshot);
+    const roomHasNew =
+      body !== stripFrontmatter(drive.text) &&
+      (base == null || body !== stripFrontmatter(base)) &&
+      !this.seenBodies().has(bodyKey(snapshot));
+    let name: string | null = null;
+    if (roomHasNew) {
+      try {
+        name = (await bound.backend.saveSibling?.(snapshot, "gmist unsaved")) ?? null;
+      } catch {
+        name = null;
+      }
+      if (!name) {
+        this.saveError("This version could not be saved alongside, so Drive's version was not loaded. Nothing has changed.");
+        return;
+      }
+    }
+    this.deleteStored("pendingMd");
+    this.adopt(drive.text, drive.version, name ? `chosen: drive's version; the room's saved as ${name}` : "chosen: drive's version");
+    this.clearDiverged();
+    if (name) this.broadcast(JSON.stringify({ type: "kept", side: "room", name }));
   }
 
   async onRequest(request: Request) {
@@ -713,19 +904,18 @@ class DocumentAgent extends Agent {
       // If the request has a JSON body with content, populate the Yjs doc
       if (body) {
         try {
+          const bound = !!body.drive;
           if (body.drive) {
             const d = body.drive;
-            this.sql`
-              INSERT INTO doc_state (key, value) VALUES ('drive', ${textBlob(JSON.stringify({ fileId: d.fileId, name: d.name, folderId: d.folderId }))})
-              ON CONFLICT(key) DO UPDATE SET value = excluded.value
-            `;
-            // The file's version at open: the baseline for conditional writes.
-            if (body.driveVersion) {
-              this.sql`
-                INSERT INTO doc_state (key, value) VALUES ('driveVersion', ${textBlob(body.driveVersion)})
-                ON CONFLICT(key) DO UPDATE SET value = excluded.value
-              `;
-            }
+            this.storeText("drive", JSON.stringify({ fileId: d.fileId, name: d.name, folderId: d.folderId }));
+            // The file's version at open: the revision the seed was read at.
+            if (body.driveVersion) this.storeText("driveVersion", body.driveVersion);
+          }
+          // A bound room records its seed as the baseline even when the file is
+          // empty: without one, the room cannot show it has nothing unsaved.
+          if (bound && typeof body.content === "string" && !body.content) {
+            this.storeText("lastCommitMd", "");
+            this.rememberBody("");
           }
           if (body.content) {
             // Y.Text core (#13): seed the raw markdown body verbatim into
@@ -741,10 +931,8 @@ class DocumentAgent extends Agent {
             // The seed came from the backend at driveVersion, so record it as the
             // baseline: the upstream-sync check treats a body still equal to this
             // as having no local edits, and so safe to refresh from Drive.
-            this.sql`
-              INSERT INTO doc_state (key, value) VALUES ('lastCommitMd', ${textBlob(body.content)})
-              ON CONFLICT(key) DO UPDATE SET value = excluded.value
-            `;
+            this.storeText("lastCommitMd", body.content);
+            this.rememberBody(body.content);
           }
           if (body.threads && Array.isArray(body.threads)) {
             const threadsMap = doc.getMap<string>("threads");

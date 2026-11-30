@@ -151,7 +151,7 @@ const REVIEW_KEYS = ["m", "s", "c"];
 const FILES: { name: string; desc: string }[] = [
   { name: "Open from Drive", desc: "Browse on the home page, Ctrl/Cmd+Alt+J to search, or Ctrl/Cmd+Alt+F for the current folder's sidebar; click a .md or .qmd to open it." },
   { name: "Autosave to Drive", desc: "On by default; edits save on a short pause. The toggle sits at the foot of the comments panel; with it off, Ctrl/Cmd+S or a click on the save badge saves." },
-  { name: "Same file elsewhere", desc: "Edit it in Obsidian or Drive too. With no unsaved edits here, gmist loads the newer file; if both changed, your text here is kept and the Drive version is saved beside it as a \"(drive copy)\" file." },
+  { name: "Same file elsewhere", desc: "Edit it in Obsidian or Drive too. With no unsaved edits here, gmist loads the newer file; if both changed, it saves nothing to Drive until someone with the edit link chooses which version to keep, and the other is saved beside it as a copy." },
   { name: "Citations", desc: "Type @ to pick a reference from a .bib named in the frontmatter or found in a folder above the file; a reference list renders at the end." },
   { name: "Library", desc: "The header gallery button (or /library) inserts reusable slides and images from the shared library folder. Needs a Google sign-in." },
   { name: "Images", desc: "Paste an image and it is uploaded to Drive and linked in the text." },

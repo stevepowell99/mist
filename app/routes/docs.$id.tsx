@@ -28,6 +28,7 @@ import Preview from "~/components/Preview";
 import ConnectionStatus from "~/components/ConnectionStatus";
 import UserName from "~/components/UserName";
 import SaveStatus from "~/components/SaveStatus";
+import VersionChooser from "~/components/VersionChooser";
 import ShareButton, { deckPdfLink, docPdfLink } from "~/components/ShareButton";
 import CleanViewToggle from "~/components/CleanViewToggle";
 import SuggestionList from "~/components/SuggestionList";
@@ -929,6 +930,7 @@ function DocumentLayout({ id, local, initialLive }: { id: string; local: boolean
         }}
       />
       )}
+      {!present && <VersionChooser />}
       <div className="relative flex flex-1 overflow-hidden">
         {!yjs.synced && !yjs.paused && (
           <div className="absolute inset-0 z-40 flex flex-col items-center justify-center gap-3 bg-paper">

@@ -8,6 +8,8 @@ import { useTextThreads } from "~/lib/useTextThreads";
 import { commentTextAt } from "~/lib/cm-comments";
 import { serializeThreads, rawFrontmatter } from "~/lib/thread-serialization";
 import { quickHash } from "~/shared/hash";
+import type { DivergeReason } from "~/lib/room-sync";
+import { useQuietPoll } from "~/lib/useQuietPoll";
 import { driveAssetUrl } from "~/lib/asset-urls";
 import { extractCssPaths, extractBibPaths } from "~/lib/slides-build";
 import { parseCssClasses } from "~/lib/cm-classes";
@@ -53,18 +55,19 @@ export interface DocumentContextValue {
   setFollowCursor: (on: boolean) => void;
   /** True when the document has edits not yet written back to its backend */
   unsaved: boolean;
-  /** True when the backend rejected a write because the file changed upstream */
-  conflict: boolean;
-  /** True when the backend file changed upstream and the body also has local
-   *  edits, so the user must choose to reload (taking the Drive version). */
-  upstreamChanged: boolean;
-  /** Pull the current Drive version into the editor, discarding local edits. */
-  reloadFromDrive: () => void;
-  /** Set when a divergent Drive version was preserved as a sibling file (the
-   *  relay forked it so nothing was lost); holds the new file name briefly. */
-  forkedNotice: string | null;
-  /** Dismiss the forked-copy notice. */
-  clearForkedNotice: () => void;
+  /** Set while the room and Drive disagree: the room writes nothing to Drive
+   *  until someone with the edit link chooses which version to keep. */
+  diverged: Divergence | null;
+  /** Keep this room's version: write it to Drive, Drive's saved alongside. */
+  keepThisVersion: () => void;
+  /** Load Drive's version, this room's saved alongside first. */
+  loadDriveVersion: () => void;
+  /** Set when a choice saved a version alongside the file, naming it. */
+  kept: KeptCopy | null;
+  /** Dismiss the kept-copy notice. */
+  clearKept: () => void;
+  /** Why the last save, or the last choice, did not happen. */
+  saveError: string | null;
   /** Parsed BibTeX library for citation rendering, if found in the repo */
   bibLib: BibLibrary | null;
   /** Class names from the deck's CSS, for the editor's `.`-class picker. */
@@ -152,17 +155,37 @@ export interface DocumentContextValue {
 const AUTOSAVE_DEBOUNCE_MS = 5 * 60_000;
 
 /**
- * A genuine save-conflict (Drive's body diverged from our last save) pauses
- * auto-save. The common cause is transient: Google Drive for Desktop pushing a
- * stale local copy up, which then self-heals back to our content within seconds.
- * The relay's save recovery only rewrites once Drive has converged back to our
- * baseline, so simply re-attempting the save resolves that churn (no sibling
- * clutter). Re-attempt on a widening backoff while conflicted; a real external
- * edit keeps diverging and stays conflicted (the badge then offers a manual
- * reload), so cap the attempts rather than poll forever.
+ * A save the room refused because Drive changed too pauses auto-save. The
+ * common cause is transient: Google Drive for Desktop pushing a stale local
+ * copy up, which goes back to our content within seconds. The room writes only
+ * once Drive's body is its baseline again, so re-attempting the save clears
+ * that churn with no copy and no question. Re-attempt on a widening backoff;
+ * a real outside edit keeps disagreeing, and the chooser stands until someone
+ * decides, so the attempts are capped rather than run forever.
  */
-const CONFLICT_RETRY_BASE_MS = 8000;
-const CONFLICT_RETRY_LIMIT = 5;
+const DIVERGED_RETRY_BASE_MS = 8000;
+const DIVERGED_RETRY_LIMIT = 5;
+
+/** The room and Drive disagree; the room holds its writes until a choice. */
+export interface Divergence {
+  reason: DivergeReason;
+  /** Characters in each body, so the chooser can say how they differ. */
+  driveChars: number;
+  roomChars: number;
+}
+
+/** A version saved alongside the file by a choice: Drive's (`drive`) when this
+ *  room's was kept, this room's (`room`) when Drive's was loaded. */
+export interface KeptCopy {
+  side: "drive" | "room";
+  name: string | null;
+}
+
+/** How often an open tab asks the room to look at Drive, widening while nothing
+ *  changes. The room's own throttle (UPSTREAM_CHECK_MS in the agent) bounds the
+ *  Drive calls however many tabs are open. */
+const DRIVE_POLL_MS = 20_000;
+const DRIVE_POLL_MAX_MS = 120_000;
 
 // Named _DocumentContext so test helpers can provide mock values directly
 export const _DocumentContext = createContext<DocumentContextValue | null>(null);
@@ -319,11 +342,17 @@ export function DocumentProvider({
     [drive],
   );
 
-  // Ask the relay to pull the current Drive version in (used to resolve an
-  // upstream change when the body also has local edits: Drive wins).
-  const reloadFromDrive = useCallback(() => {
-    yjs.transport.pull();
-  }, [yjs.transport]);
+  // The two answers to "which version do you want to keep?". Both carry this
+  // editor's full serialization, comments included, so the copy the room saves
+  // alongside is the document as it is here.
+  const keepThisVersion = useCallback(() => {
+    if (role !== "edit") return;
+    yjs.transport.keep(serializeThreads(markdown, threads, frontmatter));
+  }, [role, yjs.transport, markdown, threads, frontmatter]);
+  const loadDriveVersion = useCallback(() => {
+    if (role !== "edit") return;
+    yjs.transport.pull(serializeThreads(markdown, threads, frontmatter));
+  }, [role, yjs.transport, markdown, threads, frontmatter]);
 
   // SAVE / DIRTY STATE MACHINE (Drive-backed docs). The badge is driven by a few
   // interacting flags; the lifecycle is:
@@ -334,29 +363,25 @@ export function DocumentProvider({
   //   first edit  -> markUserEdited() sets userEdited=true and freezes the baseline.
   //                  unsaved = currentHash !== lastCommittedHash from here on, so
   //                  reverting an edit clears the badge.
-  //   autosave    -> when unsaved (and not conflict/upstreamChanged), saveNow()
-  //                  relays the content; the agent writes to Drive and broadcasts
+  //   autosave    -> when unsaved (and not diverged), saveNow() relays the
+  //                  content; the agent writes to Drive and broadcasts
   //                  `committed{hash}`, which sets lastCommittedHash = that hash
   //                  (it matches because the relay wrote our exact serialization).
-  //   conflict    -> the agent rejected a write (Drive body genuinely diverged);
-  //                  pauses autosave until the user reloads.
-  //   upstreamChanged -> Drive changed AND we have local edits; the user must
-  //                  reload (Drive wins), forkedNotice names any preserved sibling.
+  //   diverged    -> the room and Drive disagree; the agent writes nothing until
+  //                  an edit-link user keeps this version or loads Drive's.
+  //                  Autosave pauses; a capped retry clears a transient churn.
+  //   in-sync     -> Drive agrees with the room again; the question goes away.
+  //   kept        -> a choice saved the other version alongside, by name.
+  //   save-error  -> a save or a choice did not happen; the badge says so.
   //   reloaded    -> re-arms the load state (userEdited=false, baseline cleared).
   // Content is the only truth: every comparison is on the body, never a revision id
   // or timestamp (see CLAUDE.md "content is the source of truth").
   // Track whether the shown document matches what was last saved to Drive.
   const [lastCommittedHash, setLastCommittedHash] = useState<string | null>(null);
-  // True when the backend rejected a write because the file changed upstream
-  // (edited in Obsidian/Drive). Auto-save never clobbers; the user reloads.
-  const [conflict, setConflict] = useState(false);
-  // The file changed upstream while the body also held local edits: the user
-  // must reload (Drive wins) to reconcile, since we will not discard either side.
-  const [upstreamChanged, setUpstreamChanged] = useState(false);
-  // The relay preserved a divergent Drive version as a sibling file; holds its
-  // name for a brief notice. Empty string means "forked but the name is unknown".
-  const [forkedNotice, setForkedNotice] = useState<string | null>(null);
-  const clearForkedNotice = useCallback(() => setForkedNotice(null), []);
+  const [diverged, setDiverged] = useState<Divergence | null>(null);
+  const [kept, setKept] = useState<KeptCopy | null>(null);
+  const clearKept = useCallback(() => setKept(null), []);
+  const [saveError, setSaveError] = useState<string | null>(null);
   // Flipped on the user's first real edit (typing, or a comment/reply/resolve).
   // The ref is the synchronous guard for the baseline effect below; the state
   // gates the unsaved badge so it never shows "Saving" before this user has
@@ -410,17 +435,16 @@ export function DocumentProvider({
           // currentHash because the relay wrote exactly the client's pending
           // serialization.
           setLastCommittedHash(m.hash);
-          setConflict(false);
-        } else if (m.type === "conflict") {
-          setConflict(true);
-        } else if (m.type === "forked") {
-          // The relay preserved a divergent Drive version as a sibling and left
-          // our editor untouched. Clear any stale flags and push our content back
-          // to the main file (the relay re-anchored, so this write now lands).
-          setConflict(false);
-          setUpstreamChanged(false);
-          setForkedNotice(typeof m.name === "string" ? m.name : "");
-          saveNowRef.current();
+          setDiverged(null);
+          setSaveError(null);
+        } else if (m.type === "diverged") {
+          setDiverged({ reason: m.reason, driveChars: m.driveChars, roomChars: m.roomChars });
+        } else if (m.type === "in-sync") {
+          setDiverged(null);
+        } else if (m.type === "kept") {
+          setKept({ side: m.side, name: typeof m.name === "string" ? m.name : null });
+        } else if (m.type === "save-error") {
+          setSaveError(m.message);
         } else if (m.type === "reloaded") {
           // The relay refreshed the body from Drive; the new content arrives via
           // the Yjs binding. Re-arm the load-time baselining so the adopted content
@@ -428,10 +452,8 @@ export function DocumentProvider({
           userEditedRef.current = false;
           setUserEdited(false);
           setLastCommittedHash(null);
-          setConflict(false);
-          setUpstreamChanged(false);
-        } else if (m.type === "upstream-changed") {
-          setUpstreamChanged(true);
+          setDiverged(null);
+          setSaveError(null);
         }
       }
     });
@@ -472,12 +494,26 @@ export function DocumentProvider({
   // Live save: once the document core became a faithful Y.Text (#13), a save is
   // byte-identical, so auto-save is safe. Wait for the typing to stop, and let
   // the backend write conditionally (it refuses rather than clobbering an
-  // upstream edit). A conflict pauses auto-save until the user reloads.
+  // upstream edit). A divergence pauses auto-save until someone chooses.
   useEffect(() => {
-    if (!autoSave || !unsaved || conflict || upstreamChanged) return;
+    if (!autoSave || !unsaved || diverged) return;
     const t = setTimeout(saveNow, AUTOSAVE_DEBOUNCE_MS);
     return () => clearTimeout(t);
-  }, [autoSave, unsaved, conflict, upstreamChanged, saveNow]);
+  }, [autoSave, unsaved, diverged, saveNow]);
+
+  // Notice an outside edit while the document is open, as local mode's file
+  // sync does: Obsidian, an agent or Drive for Desktop changing the file is the
+  // normal case. A clean room takes the change at once, so a comment or an edit
+  // made later lands on the current text rather than on a copy hours old; a
+  // room with edits is told to ask. Quiet while the tab is hidden, quick again
+  // on focus (`useQuietPoll`).
+  useQuietPoll(
+    () => {
+      yjs.transport.check();
+      return false;
+    },
+    { base: DRIVE_POLL_MS, max: DRIVE_POLL_MAX_MS, enabled: backed && yjs.synced && !yjs.paused },
+  );
 
   // Waiting for a pause is only safe if leaving flushes. Blur and hiding the tab
   // are the moments the user stops thinking about the document, and they are the
@@ -499,25 +535,26 @@ export function DocumentProvider({
     };
   }, [autoSave]);
 
-  // Self-heal a conflict caused by transient Drive-for-Desktop churn. While
-  // conflicted, re-attempt the save on a widening backoff: the relay only
-  // rewrites once Drive has converged back to our content, so a churn clears
-  // itself and emits `committed` (which clears `conflict`, cancelling this loop).
-  // A real external edit keeps diverging, so the attempts are capped; the user
-  // then resolves it manually via the badge. saveNow is read through its ref so
-  // this does not re-subscribe on every keystroke.
+  // Clear a divergence caused by transient Drive-for-Desktop churn. While the
+  // room and Drive disagree over a save of ours, re-attempt it on a widening
+  // backoff: the room writes only once Drive's body is its baseline again, so
+  // a churn clears itself and emits `committed` (which clears `diverged`,
+  // cancelling this loop). A real outside edit keeps disagreeing, so the
+  // attempts are capped and the chooser stands. saveNow is read through its
+  // ref so this does not re-subscribe on every keystroke.
+  const retrySave = autoSave && diverged?.reason === "both" && unsaved;
   useEffect(() => {
-    if (!autoSave || !conflict) return;
+    if (!retrySave) return;
     let attempt = 0;
     let timer: ReturnType<typeof setTimeout>;
     const tick = () => {
       attempt += 1;
       saveNowRef.current();
-      if (attempt < CONFLICT_RETRY_LIMIT) timer = setTimeout(tick, CONFLICT_RETRY_BASE_MS * attempt);
+      if (attempt < DIVERGED_RETRY_LIMIT) timer = setTimeout(tick, DIVERGED_RETRY_BASE_MS * attempt);
     };
-    timer = setTimeout(tick, CONFLICT_RETRY_BASE_MS);
+    timer = setTimeout(tick, DIVERGED_RETRY_BASE_MS);
     return () => clearTimeout(timer);
-  }, [autoSave, conflict]);
+  }, [retrySave]);
 
   // Fetch and parse the Drive folder's BibTeX library once, so the `@`-citation
   // picker and rendering work. Resolved through the Drive asset proxy.
@@ -750,11 +787,12 @@ export function DocumentProvider({
     followCursor,
     setFollowCursor,
     unsaved,
-    conflict,
-    upstreamChanged,
-    reloadFromDrive,
-    forkedNotice,
-    clearForkedNotice,
+    diverged,
+    keepThisVersion,
+    loadDriveVersion,
+    kept,
+    clearKept,
+    saveError,
     bibLib,
     cssClasses,
     assetToken,

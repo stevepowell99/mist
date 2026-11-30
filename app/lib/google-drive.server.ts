@@ -135,25 +135,40 @@ export async function driveRead(token: string, fileId: string): Promise<{ text: 
   return { text: await res.text(), version: meta.version };
 }
 
-/** Overwrite a file's content, returning the new version token. `expectedVersion`
- *  is the headRevisionId the caller last saw: a mismatch means the file moved
- *  under us, so refuse and let the caller reconcile. Drive has no conditional
- *  PATCH, so this is a read-then-write and a small race remains; the caller's
- *  churn recovery is what absorbs it. The local backend does the same check
- *  atomically. */
+/** A revision our write replaced without having checked it: it landed between
+ *  the precondition and the upload. */
+export interface OverwrittenRevision {
+  revision: string;
+  text: string;
+}
+
+/**
+ * Overwrite a file's content, returning the new version token. `expectedVersion`
+ * is the headRevisionId the caller checked the file's text against: a mismatch
+ * means the file moved under us, so refuse and let the caller reconcile.
+ *
+ * Refuses outright when there is nothing to compare: no expected revision, or
+ * Drive reporting none for the file. A precondition that passes by finding
+ * nothing is no precondition.
+ *
+ * Drive has no conditional upload, so another upload (Drive for Desktop, as a
+ * rule) can still land between the check and the write. The revision list is
+ * read back afterwards: the revision before ours should be the one checked,
+ * and any other revision in between is returned with its text, so the caller
+ * can keep it. `overwritten` is null when the list could not be read, which
+ * the caller reports rather than treating as "none".
+ */
 export async function driveWrite(
   token: string,
   fileId: string,
   content: string,
   expectedVersion?: string | null,
   _client?: string | null,
-): Promise<{ version: string | null }> {
-  if (expectedVersion) {
-    const current = await driveGetMeta(token, fileId);
-    if (current.version && current.version !== expectedVersion) {
-      throw new Error("file changed upstream; reload and retry");
-    }
-  }
+): Promise<{ version: string | null; overwritten?: OverwrittenRevision[] | null }> {
+  if (!expectedVersion) throw new Error("refusing to write: no expected revision to check the file against");
+  const current = await driveGetMeta(token, fileId);
+  if (!current.version) throw new Error("refusing to write: Drive returned no revision id for the file");
+  if (current.version !== expectedVersion) throw new Error("file changed upstream; reload and retry");
   const res = await fetch(
     `${UPLOAD}/files/${fileId}?uploadType=media&fields=headRevisionId&${COMMON}`,
     {
@@ -164,7 +179,48 @@ export async function driveWrite(
   );
   if (!res.ok) throw new Error(`Drive write failed (${res.status})`);
   const body = (await res.json()) as { headRevisionId?: string };
-  return { version: body.headRevisionId ?? null };
+  const version = body.headRevisionId ?? null;
+  const overwritten = version ? await revisionsBetween(token, fileId, expectedVersion, version) : null;
+  return { version, overwritten };
+}
+
+/** The revisions strictly between `from` and `to`, with their text, or null
+ *  when the list does not hold both (it could not be read, or was pruned). */
+async function revisionsBetween(
+  token: string,
+  fileId: string,
+  from: string,
+  to: string,
+): Promise<OverwrittenRevision[] | null> {
+  try {
+    const ids: string[] = [];
+    let pageToken: string | undefined;
+    do {
+      const params = new URLSearchParams({ fields: "nextPageToken,revisions(id)", pageSize: "1000" });
+      if (pageToken) params.set("pageToken", pageToken);
+      const res = await fetch(`${DRIVE}/files/${fileId}/revisions?${params.toString()}&${COMMON}`, {
+        headers: authHeaders(token),
+      });
+      if (!res.ok) return null;
+      const page = (await res.json()) as { nextPageToken?: string; revisions?: { id: string }[] };
+      ids.push(...(page.revisions ?? []).map((r) => r.id));
+      pageToken = page.nextPageToken;
+    } while (pageToken);
+    const a = ids.indexOf(from);
+    const b = ids.indexOf(to);
+    if (a < 0 || b < 0 || b < a) return null;
+    const between: OverwrittenRevision[] = [];
+    for (const revision of ids.slice(a + 1, b)) {
+      const res = await fetch(`${DRIVE}/files/${fileId}/revisions/${revision}?alt=media&${COMMON}`, {
+        headers: authHeaders(token),
+      });
+      if (!res.ok) return null;
+      between.push({ revision, text: (await res.text()).replace(/\r\n?/g, "\n") });
+    }
+    return between;
+  } catch {
+    return null;
+  }
 }
 
 /** Immediate children of a folder (folders and files), non-trashed. */

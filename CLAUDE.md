@@ -69,7 +69,10 @@ Each line is a rule; the section of `docs/technical-architecture.md` named in it
 
 - **Content is the source of truth; a Drive `headRevisionId` is only a hint and a timestamp is decoration.** Decide "did it change?" by comparing bodies (`stripFrontmatter`), never by revision id or `modifiedTime`. Do not reintroduce version- or time-based "newer" logic.
 - **Do not propose making gmist Drive-API-only** to dodge the multi-writer churn: the file being a real local and Obsidian file is the point of choosing Drive.
-- **The relay never silently overwrites the editor.** `checkUpstream` in `agents/document.ts` adopts Drive on a reopen with nothing unsaved, forks only an independent third version to a sibling, and snapshots before an explicit reload; a body equal to our own last save under a new revision id is churn and re-anchors.
+- **A room writes to Drive only when Drive's body at write time equals its baseline (`lastCommitMd`), the body it last adopted or saved.** Any mismatch is refused, and the baseline moves only to text the room holds; never set it to a Drive version the room did not adopt.
+- **When the room and Drive have both changed, the editor asks which version to keep, case by case (Steve, 23 November 2026), and nothing is written to Drive until someone with the edit link chooses** (`VersionChooser`, enforced in the agent). The version not kept is saved alongside first, as `(drive copy …)` or `(gmist unsaved …)`; if that copy cannot be written, nothing is. A room with nothing unsaved takes an outside edit silently, but asks instead when Drive went back to a body it had saved or adopted, or shrank materially (local mode's `shouldOfferRatherThanTake`).
+- **`driveWrite` refuses a write without an expected revision, or when Drive reports none**, and reads the revision list back, so the text of an upload made between its check and its write is kept as a sibling.
+- **Every Drive read and write of a room runs through one chain** (`serial` in `agents/document.ts`); an open tab asks the room to look at Drive every 20 seconds, backing off to two minutes (`useQuietPoll`).
 - **The unsaved badge baselines against the editor's own serialization, never the relay's stored file bytes**, and is gated on `userEdited`; the agent sends no connect-time `committed`.
 - **The save/dirty machinery refactor is PARKED.** Do not start it without a reason, and then integration tests first.
 - **The `Y.Text` body is LF-only, and a CRLF file must not convert to LF on save.** Canonicalise CRLF to LF wherever content enters (`driveRead`, the agent seed, `replaceBodyFromText`); `scripts/localfs-server.mjs` writes back in the endings the file already had. Never put verbatim CRLF into the `Y.Text`.
@@ -93,6 +96,7 @@ Reuse these; never re-inline or redefine them.
 - Every `/drive/*` route opens with `openDriveRequest()` and uses `json()` (`app/lib/http.server.ts`) and the mime tables (`app/lib/mime.ts`).
 - `app/lib/critic.ts`: the one CriticMarkup grammar for Preview and the deck build; `cm-criticmarkup.ts` holds only the CodeMirror decorations.
 - `importDriveFileToRoom` (`app/lib/drive-import.server.ts`): shared by `/open?file=` and `POST /drive/import`.
+- `app/lib/room-sync.ts` (`upstreamAction`, `saveAction`): the one place that decides what a Drive-bound room does about Drive's text; the agent only acts on it.
 - `resolveDoc` (`app/lib/doc-resolve.server.ts`): every route that opens a document by id goes through it. Do not put a `getAgentByName` call in a route.
 - `app/lib/google.server.ts` is the storage facade over `google-drive.server.ts` and `google-localfs.server.ts`; a new storage operation goes in both, and the `StorageOps` type guards it.
 - `useFileSync` (`app/lib/useFileSync.ts`) holds every rule about a local file and its buffer; add a sync rule there, never in an editor. Each editor's `FileSyncBuffer.normalise` is the method to get right: read its paragraph in "Local-fs mode" first.
@@ -133,6 +137,7 @@ Reuse these; never re-inline or redefine them.
 
 ### Known limitation
 
+- Every comparison is on the body, so an outside edit to a Drive file's frontmatter alone is neither taken into its room nor protected from the room's next save.
 - Each open of a Drive file mints a new room, and the share link is per room (`xkTODO make open reuse the room per Drive file id.md`).
 
 ## Authoring decks and documents

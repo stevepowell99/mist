@@ -20,69 +20,12 @@ import { YjsProvider } from "~/lib/yjs-provider";
 /*  Mock Agent base class                                              */
 /* ------------------------------------------------------------------ */
 
-let mockSqlStore: Map<string, ArrayBuffer>;
-let mockConnectionMap: Map<string, MockConnection>;
-let mockSetAlarm: ReturnType<typeof vi.fn>;
+import { mockState, resetMockState, storeFor } from "./mock-agents";
 
-vi.mock("agents", () => ({
-  Agent: class MockAgent {
-    name = "test-doc";
-    env = {};
-    ctx = {
-      storage: {
-        get setAlarm() {
-          return mockSetAlarm;
-        },
-      },
-    };
+vi.mock("agents", async () => await import("./mock-agents"));
 
-    sql(strings: TemplateStringsArray, ...values: unknown[]) {
-      const query = strings.join("$").toLowerCase().trim();
-
-      if (query.includes("create table")) return [];
-
-      if (query.includes("delete from doc_state")) {
-        mockSqlStore.clear();
-        return [];
-      }
-
-      if (query.includes("select") && query.includes("from doc_state")) {
-        // Literal key (e.g. WHERE key = 'state') or parameterised (WHERE key = $)
-        const literal = query.match(/key\s*=\s*'(\w+)'/);
-        const keyName = literal
-          ? literal[1]
-          : typeof values[0] === "string"
-            ? values[0]
-            : undefined;
-        if (keyName) {
-          const buf = mockSqlStore.get(keyName);
-          if (buf) return [{ value: buf }];
-        }
-        return [];
-      }
-
-      if (query.includes("insert into doc_state")) {
-        const match = query.match(/values\s*\(\s*'(\w+)'/i);
-        if (match) {
-          const val = values[0];
-          if (val instanceof Uint8Array) {
-            mockSqlStore.set(
-              match[1],
-              val.buffer.slice(val.byteOffset, val.byteOffset + val.byteLength),
-            );
-          }
-        }
-        return [];
-      }
-
-      return [];
-    }
-
-    getConnections() {
-      return mockConnectionMap.values();
-    }
-  },
-}));
+/** The SQL rows of the default test agent ("test-doc"). */
+const mockSqlStore = { set: (k: string, v: ArrayBuffer) => storeFor("test-doc").set(k, v) };
 
 /* ------------------------------------------------------------------ */
 /*  Mock Connection (server-side WebSocket handle)                     */
@@ -94,9 +37,14 @@ class MockConnection {
   closeCode?: number;
   closeReason?: string;
   onSend?: (data: Uint8Array) => void;
+  state: unknown = null;
 
   constructor(id: string) {
     this.id = id;
+  }
+
+  setState(s: unknown) {
+    this.state = s;
   }
 
   send(data: ArrayBuffer | Uint8Array) {
@@ -186,9 +134,7 @@ describe("DocumentAgent", () => {
 
   beforeEach(async () => {
     vi.stubGlobal("WebSocket", MockSocket);
-    mockSqlStore = new Map();
-    mockConnectionMap = new Map();
-    mockSetAlarm = vi.fn();
+    resetMockState();
     nextConnId = 1;
 
     // Pre-seed deterministic secret keys so connections can authenticate
@@ -208,7 +154,7 @@ describe("DocumentAgent", () => {
   /** Create a bare MockConnection registered in the connection map. */
   function createConnection(): MockConnection {
     const conn = new MockConnection(`conn-${nextConnId++}`);
-    mockConnectionMap.set(conn.id, conn);
+    mockState.connections.set(conn.id, conn);
     return conn;
   }
 
@@ -246,7 +192,7 @@ describe("DocumentAgent", () => {
     };
 
     // Register connection so getConnections() includes it
-    mockConnectionMap.set(connId, connection);
+    mockState.connections.set(connId, connection);
 
     // Trigger sync handshake (valid edit key authenticates the connection)
     targetAgent.onConnect(connection as never, ctxWithKey());
@@ -323,7 +269,7 @@ describe("DocumentAgent", () => {
     it("does not set an auto-delete alarm", async () => {
       await agent.onRequest(new Request("https://do/", { method: "POST" }));
 
-      expect(mockSetAlarm).not.toHaveBeenCalled();
+      expect(mockState.setAlarm).not.toHaveBeenCalled();
     });
 
     // The Y.Text core (#13) seeds the raw markdown verbatim into getText("body"),
@@ -529,7 +475,7 @@ describe("DocumentAgent", () => {
       const a = connectYjsClient();
       a.doc.getText("default").insert(0, "persisted data");
       cleanup(a);
-      mockConnectionMap.clear();
+      mockState.connections.clear();
 
       // Simulate DO restart: new agent instance, same SQL store
       const agent2 = new DocumentAgent({} as never, {} as never);
@@ -558,7 +504,7 @@ describe("DocumentAgent", () => {
       a.doc.getText("default").insert(0, "before disconnect");
       a.provider.destroy();
       a.socket.close();
-      mockConnectionMap.delete(a.connId);
+      mockState.connections.delete(a.connId);
       a.doc.destroy();
 
       const b = connectYjsClient();

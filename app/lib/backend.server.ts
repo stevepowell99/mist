@@ -20,6 +20,7 @@ import {
   driveListFolder,
   driveListPermissions,
   type DriveGrant,
+  type OverwrittenRevision,
 } from "./google.server";
 
 /** One entry in a folder listing. */
@@ -33,15 +34,20 @@ export interface BackendEntry {
 export interface DocBackend {
   /** Current text plus a version token (Drive headRevisionId), null if none. */
   read(): Promise<{ text: string; version: string | null }>;
+  /** The version token alone, which costs no download: the room's poll asks
+   *  this first and reads the text only once it has moved. */
+  version?(): Promise<string | null>;
   /**
-   * Write new text. `expectedVersion` is the version the session loaded with,
-   * for a conditional write. Returns the new version token.
+   * Write new text, conditional on `expectedVersion`: the version whose text
+   * the caller has just checked. Returns the new version token, and any
+   * revision the write replaced without that check (`overwritten`, Drive only;
+   * null when it could not be told).
    */
   write(
     text: string,
     expectedVersion: string | null,
     message: string,
-  ): Promise<{ version: string | null }>;
+  ): Promise<{ version: string | null; overwritten?: OverwrittenRevision[] | null }>;
 
   /** Write `text` to a sibling file (a named copy in the same location), so a
    *  divergence or a pre-reload snapshot loses nothing; returns the new name.
@@ -87,15 +93,18 @@ export class DriveBackend implements DocBackend {
     return driveRead(await this.token(), this.meta.fileId);
   }
 
+  async version(): Promise<string | null> {
+    return (await driveGetMeta(await this.token(), this.meta.fileId)).version;
+  }
+
   async write(
     text: string,
     expectedVersion: string | null,
     _message: string,
-  ): Promise<{ version: string | null }> {
-    // The conditional guard lives in the storage layer now, so the local backend
-    // can check and write in one step instead of leaving a window between them.
-    // A mismatch throws "changed upstream" and the caller reconciles (the relay
-    // forks the other version to a sibling, see DocumentAgent.checkUpstream).
+  ): Promise<{ version: string | null; overwritten?: OverwrittenRevision[] | null }> {
+    // The conditional guard lives in the storage layer, so the local backend
+    // can check and write in one step. A mismatch throws "changed upstream" and
+    // the caller looks again (DocumentAgent.doCommit).
     return driveWrite(await this.token(), this.meta.fileId, text, expectedVersion);
   }
 

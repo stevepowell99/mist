@@ -16,6 +16,7 @@
 import * as gdrive from "./google-drive.server";
 import * as localfs from "./google-localfs.server";
 import { isLocalToken, packLocalToken, resolveLocalPath } from "./google-localfs.server";
+import type { OverwrittenRevision } from "./google-drive.server";
 import type {
   DriveEntry,
   DriveEnv,
@@ -27,6 +28,7 @@ import type {
 } from "./drive-common";
 
 export * from "./drive-common";
+export type { OverwrittenRevision } from "./google-drive.server";
 
 /** True when storage is a local folder via the sidecar (dev-only). */
 export function isLocalMode(env: DriveEnv): boolean {
@@ -121,13 +123,16 @@ export async function driveRead(token: string, fileId: string): Promise<{ text: 
   return { text: text.replace(/\r\n?/g, "\n"), version };
 }
 
+/** Write a file, conditional on `expectedVersion`. Drive also reports any
+ *  revision that landed between its check and the write (`overwritten`); a
+ *  local write checks and writes in one step, so it has none to report. */
 export function driveWrite(
   token: string,
   fileId: string,
   content: string,
   expectedVersion?: string | null,
   client?: string | null,
-): Promise<{ version: string | null }> {
+): Promise<{ version: string | null; overwritten?: OverwrittenRevision[] | null }> {
   return impl(token).driveWrite(token, fileId, content, expectedVersion, client);
 }
 

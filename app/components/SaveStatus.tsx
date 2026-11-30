@@ -1,83 +1,58 @@
 import { useEffect } from "react";
-import { isLocalFileId } from "~/lib/localfs-ids";
 import { useDocument } from "~/lib/DocumentContext";
 
 /**
- * Header indicator for backend-bound documents (Drive). Edits are live in the
- * room at once and reach Drive after a quiet spell or on leaving the tab
- * (`AUTOSAVE_DEBOUNCE_MS`), so this shows "Edited" while this copy is ahead of
- * Drive and "Synced" (this copy matches Drive) once the relay confirms the
- * write. A click writes immediately. When the file was changed
- * elsewhere and nothing is unsaved here, the relay now adopts the Drive version
- * automatically (Drive is the live truth), so the "Load Drive version" prompt is
- * only a fallback. Only a genuine clash (unsaved edits here AND a diverged Drive
- * file) forks a recovery copy ("Kept a copy") and pauses auto-save. Also warns
+ * Header indicator for a Drive-bound room. Edits are live in the room at once
+ * and reach Drive after a quiet spell or on leaving the tab
+ * (`AUTOSAVE_DEBOUNCE_MS`), so this shows "Edited" while the room is ahead of
+ * Drive and "Synced" once the room confirms the write. A click writes at once.
+ * While the room and Drive disagree it says so, and the chooser under the
+ * navbar (`VersionChooser`) asks which version to keep; after a choice it names
+ * the copy saved alongside. A save that did not happen says so too. Also warns
  * before closing with unsaved edits.
  */
 export default function SaveStatus() {
-  const { backed, unsaved, conflict, upstreamChanged, reloadFromDrive, saveNow, forkedNotice, clearForkedNotice, drive } = useDocument();
-  // A local file has not "changed in Drive", and saying so sent Steve looking
-  // in the wrong place more than once.
-  const local = !!drive?.fileId && isLocalFileId(drive.fileId);
-  const where = local ? "on disk" : "in Drive";
+  const { backed, unsaved, diverged, saveNow, kept, clearKept, saveError } = useDocument();
 
   useEffect(() => {
-    if (!unsaved && !conflict) return;
+    if (!unsaved && !diverged) return;
     const onBeforeUnload = (e: BeforeUnloadEvent) => {
       e.preventDefault();
       e.returnValue = "";
     };
     window.addEventListener("beforeunload", onBeforeUnload);
     return () => window.removeEventListener("beforeunload", onBeforeUnload);
-  }, [unsaved, conflict]);
+  }, [unsaved, diverged]);
 
   if (!backed) return null;
 
-  // A divergent Drive version (an external change, or a stale re-upload) was
-  // preserved as a sibling file so nothing was lost; the editor kept your text.
-  // Click to dismiss once you have noted the copy.
-  if (forkedNotice !== null) {
+  // A choice saved the other version alongside the file. Click to dismiss.
+  if (kept) {
+    const what = kept.side === "drive" ? "Drive's version" : "The version that was here";
+    const where = kept.name ? `as "${kept.name}"` : "in the same folder";
     return (
       <SaveBadge
         state="kept"
         label="Kept a copy"
-        onClick={clearForkedNotice}
-        title={
-          forkedNotice
-            ? `Drive also held a different version of this file. Your text was kept; the other version was saved alongside as "${forkedNotice}". Click to dismiss.`
-            : "Drive also held a different version of this file. Your text was kept; the other version was saved alongside in the same folder. Click to dismiss."
-        }
+        onClick={clearKept}
+        title={`${what} was saved alongside the file ${where}. Click to dismiss.`}
       />
     );
   }
 
-  // The Drive file changed and nothing is unsaved here. Could be a genuine edit
-  // elsewhere or a stale re-upload, so offer a one-click load rather than
-  // adopting it silently. Any unsaved edits are snapshotted to a recovery copy
-  // before the body is replaced, so the reload can never lose work.
-  if (upstreamChanged) {
+  if (diverged) {
     return (
       <SaveBadge
         state="changed"
-        label={local ? "File changed on disk — load it" : "Load Drive version"}
-        onClick={reloadFromDrive}
-        title={`This file changed ${where} while you were editing. Click to load that version. Any unsaved edits here are saved alongside as a recovery copy first, so nothing is lost.`}
+        label="Changed in Drive too"
+        title="This file changed in Drive while it also changed here. Nothing is saved to Drive until someone with the edit link chooses which version to keep, under the menu bar."
       />
     );
   }
 
-  // The Drive file diverged from our last save. gmist keeps retrying in the
-  // background (a transient Drive-for-Desktop churn self-heals), so this often
-  // clears on its own. If it is a real external edit it persists; clicking loads
-  // the Drive version, snapshotting any unsaved edits to a recovery copy first.
-  if (conflict) {
+  if (saveError) {
     return (
-      <SaveBadge
-        state="conflict"
-        label="Conflict"
-        onClick={reloadFromDrive}
-        title="This file was also changed in Obsidian/Drive. gmist will not overwrite it and keeps your edits in this session, retrying automatically in case the change was a transient Drive sync blip. If it persists it is a real external edit: click to load the Drive version (your unsaved edits are saved alongside as a recovery copy first)."
-      />
+      <SaveBadge state="error" label="Not saved" onClick={saveNow} title={`${saveError} Click to try again.`} />
     );
   }
 

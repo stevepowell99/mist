@@ -44,7 +44,7 @@ gmist began as a fork of [inanimate-tech/mist](https://github.com/inanimate-tech
 
 ### Drive and sharing
 
-- Open and browse files from Google Drive in a sidebar; edits autosave back to the file, conflict-safe (it never silently overwrites newer content, and snapshots before a risky reload).
+- Open and browse files from Google Drive in a sidebar; edits autosave back to the file, conflict-safe (a save never writes over a newer version in Drive; when both changed, it asks which version to keep and saves the other alongside).
 - Share a file by a secret link with an edit role or a suggest role; the link is not enough on its own, the reader must be signed in with a Google account the file is shared with.
 - Self-hosted on Cloudflare Workers; Drive is reached through one relay Google identity, so collaborators need no gmist account.
 
