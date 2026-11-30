@@ -6,14 +6,22 @@ import * as awarenessProtocol from "y-protocols/awareness";
 import * as encoding from "lib0/encoding";
 import * as decoding from "lib0/decoding";
 import { MSG_SYNC, MSG_AWARENESS, DOC_FORMAT_VERSION } from "../app/shared/constants";
-import type { DocRole, DriveMeta } from "../app/shared/types";
+import type { DocRole, DriveMeta, ThreadData } from "../app/shared/types";
 import { type DocBackend, DriveBackend } from "../app/lib/backend.server";
 import { type DriveEnv, type DriveGrant, driveConfigured } from "../app/lib/google.server";
 import { INTERNAL_HEADER, SHARING_TTL_MS } from "../app/shared/constants";
 import { quickHash } from "../app/shared/hash";
 import { stampDocId, isContaminated } from "../app/shared/doc-integrity";
-import { stripFrontmatter, deserializeThreads, serializeThreads } from "../app/lib/thread-serialization";
-import { bodyKey, saveAction, upstreamAction, type DivergeReason } from "../app/lib/room-sync";
+import { stripFrontmatter, deserializeThreads, serializeThreads, rawFrontmatter } from "../app/lib/thread-serialization";
+import {
+  contentKey,
+  fileKey,
+  keyWithoutThreads,
+  saveAction,
+  threadKey,
+  upstreamAction,
+  type DivergeReason,
+} from "../app/lib/room-sync";
 import type { OverwrittenRevision } from "../app/lib/google.server";
 
 /**
@@ -69,6 +77,8 @@ function generateSecretKey(): string {
 interface SeedBody {
   content?: string;
   threads?: unknown[];
+  /** A Drive file as read, `mist:` block included: the room's baseline. */
+  file?: string;
   drive?: DriveMeta;
   driveVersion?: string | null;
 }
@@ -535,35 +545,110 @@ class DocumentAgent extends Agent {
     return run;
   }
 
-  /** `bodyKey`s of the bodies this room has saved or adopted, newest last. */
-  private seenBodies(): Set<string> {
+  /** `contentKey`s of the versions this room has saved or adopted, newest last. */
+  private seenVersions(): Set<string> {
     try {
-      return new Set(JSON.parse(this.readStoredText("seenBodies") ?? "[]") as string[]);
+      return new Set(JSON.parse(this.readStoredText("seenVersions") ?? "[]") as string[]);
     } catch {
       return new Set();
     }
   }
 
-  private rememberBody(text: string): void {
-    const key = bodyKey(text);
-    const list = [...this.seenBodies()].filter((k) => k !== key);
+  private rememberVersion(text: string): void {
+    const key = contentKey(text);
+    const list = [...this.seenVersions()].filter((k) => k !== key);
     list.push(key);
-    this.storeText("seenBodies", JSON.stringify(list.slice(-SEEN_CAP)));
+    this.storeText("seenVersions", JSON.stringify(list.slice(-SEEN_CAP)));
   }
 
   /** Agree with Drive at `text`/`version`. Only for text the room holds. */
   private setBaseline(text: string, version: string | null): void {
     if (version) this.storeText("driveVersion", version);
     this.storeText("lastCommitMd", text);
-    this.rememberBody(text);
+    this.rememberVersion(text);
+  }
+
+  /**
+   * A room seeded before baselines held the whole file has a baseline without
+   * its `mist:` block, so every commented file would look changed in Drive.
+   * Once, while Drive's body and own frontmatter still match that baseline,
+   * take Drive's file as the baseline. Its threads were never compared before,
+   * so this keeps what the room's earlier rule kept. Such a room is the one
+   * without `seenVersions`, which every baseline since records.
+   */
+  private upgradeBaseline(text: string, version: string | null): void {
+    if (this.readStoredText("seenVersions") != null) return;
+    const base = this.readStoredText("lastCommitMd");
+    if (base != null && keyWithoutThreads(base) === keyWithoutThreads(text)) {
+      this.setBaseline(text, version);
+      this.logSync("baseline-upgraded", "baseline now holds the whole file, threads included");
+    } else if (base != null) {
+      this.rememberVersion(base);
+    }
+  }
+
+  /** The room's content as a file, built the way an editor's save builds it
+   *  (`DocumentContext`): its text with its comment threads folded in. */
+  private roomText(): string {
+    const doc = this.doc!;
+    const text = doc.getText("body").toString();
+    const threads: ThreadData[] = [];
+    doc.getMap<string>("threads").forEach((raw) => {
+      try {
+        threads.push(JSON.parse(raw) as ThreadData);
+      } catch {
+        // a malformed entry is skipped, as the editor skips it
+      }
+    });
+    const legacy = doc.getMap("meta").get("frontmatter");
+    return serializeThreads(text, threads, rawFrontmatter(text) || (typeof legacy === "string" ? legacy : ""));
+  }
+
+  /** Make the room's threads Drive's. A thread whose content is unchanged
+   *  keeps its entry and id; the rest are removed or added. */
+  private replaceThreads(incoming: ThreadData[]): void {
+    const map = this.doc!.getMap<string>("threads");
+    const idsByKey = new Map<string, string[]>();
+    map.forEach((raw, id) => {
+      try {
+        const key = threadKey(JSON.parse(raw) as ThreadData);
+        idsByKey.set(key, [...(idsByKey.get(key) ?? []), id]);
+      } catch {
+        // a malformed entry is not kept
+      }
+    });
+    const kept = new Set<string>();
+    const added: ThreadData[] = [];
+    for (const t of incoming) {
+      const id = idsByKey.get(threadKey(t))?.shift();
+      if (id) kept.add(id);
+      else added.push(t);
+    }
+    for (const id of [...map.keys()]) if (!kept.has(id)) map.delete(id);
+    for (const t of added) {
+      // Ids from deserializeThreads count from zero, so they can repeat an id
+      // already in the room; take one from the thread's content instead.
+      const stem = `d${quickHash(threadKey(t))}`;
+      let id = stem;
+      for (let n = 1; map.has(id); n++) id = `${stem}-${n}`;
+      map.set(id, JSON.stringify({ ...t, id }));
+    }
   }
 
   /** Bring Drive's text into the room, in the shape it was seeded in: the
-   *  file's own frontmatter verbatim (its `mist:` block removed, since threads
-   *  live in the map), then the body. */
+   *  file's own frontmatter verbatim (its `mist:` block removed) as the text,
+   *  and its threads in the threads map. One update, so every editor gets the
+   *  text and its comments together. */
   private adopt(text: string, version: string | null, why: string): void {
     const d = deserializeThreads(text);
-    this.replaceBodyFromText(serializeThreads(d.body, [], d.frontmatter));
+    Y.transact(
+      this.doc!,
+      () => {
+        this.replaceBodyFromText(serializeThreads(d.body, [], d.frontmatter));
+        this.replaceThreads(d.threads);
+      },
+      SERVER_ORIGIN,
+    );
     this.setBaseline(text, version);
     this.logSync("adopt-drive", `${why}; ${d.body.length} chars`);
     this.broadcast(JSON.stringify({ type: "reloaded", hash: quickHash(d.body) }));
@@ -626,8 +711,10 @@ class DocumentAgent extends Agent {
     try {
       // The one shortcut the content rule allows: the revision the room agreed
       // on is still Drive's head, so Drive holds the baseline's bytes.
+      // A room still to upgrade its baseline (`upgradeBaseline`) reads Drive
+      // anyway, so the upgrade happens while Drive still matches.
       const known = this.readStoredText("driveVersion");
-      if (known && bound.backend.version) {
+      if (known && bound.backend.version && this.readStoredText("seenVersions") != null) {
         const head = await bound.backend.version();
         if (head === known) {
           this.clearDiverged();
@@ -642,9 +729,10 @@ class DocumentAgent extends Agent {
   }
 
   private reconcile(text: string, version: string | null): void {
-    const room = this.doc!.getText("body").toString();
+    this.upgradeBaseline(text, version);
+    const room = this.roomText();
     const base = this.readStoredText("lastCommitMd");
-    const action = upstreamAction({ room, base, drive: text, seen: this.seenBodies() });
+    const action = upstreamAction({ room, base, drive: text, seen: this.seenVersions() });
     switch (action.kind) {
       case "current": {
         // Drive's body is the baseline's under a new revision id: Drive for
@@ -704,14 +792,16 @@ class DocumentAgent extends Agent {
         this.saveError(`Could not read the file from Drive, so nothing was saved (${errorText(err)}).`);
         return;
       }
-      const action = saveAction({ pending, base, drive: drive.text, seen: this.seenBodies() });
+      this.upgradeBaseline(drive.text, drive.version);
+      const agreed = this.readStoredText("lastCommitMd");
+      const action = saveAction({ pending, base: agreed, drive: drive.text, seen: this.seenVersions() });
       if (action.kind === "ask") {
         this.markDiverged(action.reason, drive.text, pending);
         return;
       }
       try {
         const written = await bound.backend.write(pending, drive.version, `Update ${bound.label} via mist`);
-        await this.keepOverwritten(bound.backend, written.overwritten, [base, pending, drive.text]);
+        await this.keepOverwritten(bound.backend, written.overwritten, [agreed, pending, drive.text]);
         this.recordSaved(pending, written.version);
         this.logSync("save", `${stripFrontmatter(pending).length} chars to Drive`);
         this.clearDiverged();
@@ -743,10 +833,10 @@ class DocumentAgent extends Agent {
       this.logSync("write-unverified", "could not read the revision list back to check nothing landed during the write");
       return;
     }
-    const knownBodies = new Set(known.filter((t): t is string => t != null).map((t) => stripFrontmatter(t)));
-    const seen = this.seenBodies();
+    const knownKeys = new Set(known.filter((t): t is string => t != null).map((t) => fileKey(t)));
+    const seen = this.seenVersions();
     for (const r of overwritten) {
-      if (knownBodies.has(stripFrontmatter(r.text)) || seen.has(bodyKey(r.text))) continue;
+      if (knownKeys.has(fileKey(r.text)) || seen.has(contentKey(r.text))) continue;
       let name: string | null = null;
       try {
         name = (await backend.saveSibling?.(r.text, "drive copy")) ?? null;
@@ -780,7 +870,7 @@ class DocumentAgent extends Agent {
     // Drive's version needs keeping unless it is this text already, or one the
     // room has itself saved or adopted (then Drive's history holds it anyway).
     const driveHasNew =
-      stripFrontmatter(drive.text) !== stripFrontmatter(content) && !this.seenBodies().has(bodyKey(drive.text));
+      fileKey(drive.text) !== fileKey(content) && !this.seenVersions().has(contentKey(drive.text));
     let name: string | null = null;
     if (driveHasNew) {
       try {
@@ -828,13 +918,13 @@ class DocumentAgent extends Agent {
       this.saveError(`Could not read the file from Drive, so nothing was loaded (${errorText(err)}).`);
       return;
     }
-    const snapshot = content ?? this.doc!.getText("body").toString();
+    const snapshot = content ?? this.roomText();
     const base = this.readStoredText("lastCommitMd");
-    const body = stripFrontmatter(snapshot);
+    const key = fileKey(snapshot);
     const roomHasNew =
-      body !== stripFrontmatter(drive.text) &&
-      (base == null || body !== stripFrontmatter(base)) &&
-      !this.seenBodies().has(bodyKey(snapshot));
+      key !== fileKey(drive.text) &&
+      (base == null || key !== fileKey(base)) &&
+      !this.seenVersions().has(contentKey(snapshot));
     let name: string | null = null;
     if (roomHasNew) {
       try {
@@ -928,12 +1018,6 @@ class DocumentAgent extends Agent {
             // The file's version at open: the revision the seed was read at.
             if (body.driveVersion) this.storeText("driveVersion", body.driveVersion);
           }
-          // A bound room records its seed as the baseline even when the file is
-          // empty: without one, the room cannot show it has nothing unsaved.
-          if (bound && typeof body.content === "string" && !body.content) {
-            this.storeText("lastCommitMd", "");
-            this.rememberBody("");
-          }
           if (body.content) {
             // Y.Text core (#13): seed the raw markdown body verbatim into
             // getText("body"). The CodeMirror editor binds to this, and save is
@@ -945,11 +1029,16 @@ class DocumentAgent extends Agent {
               // uploaded/dragged file, the demo).
               ytextBody.insert(0, body.content.replace(/\r\n?/g, "\n"));
             }
-            // The seed came from the backend at driveVersion, so record it as the
-            // baseline: the upstream-sync check treats a body still equal to this
-            // as having no local edits, and so safe to refresh from Drive.
-            this.storeText("lastCommitMd", body.content);
-            this.rememberBody(body.content);
+          }
+          // The baseline: the file as read at driveVersion, its `mist:` block
+          // included (`file`), so a room that has changed nothing compares
+          // equal to Drive, threads and all. A bound room records one even when
+          // the file is empty: without one, it cannot show it has nothing
+          // unsaved.
+          if (typeof body.content === "string" && (body.content || bound)) {
+            const baseline = bound && typeof body.file === "string" ? body.file : body.content;
+            this.storeText("lastCommitMd", baseline);
+            this.rememberVersion(baseline);
           }
           if (body.threads && Array.isArray(body.threads)) {
             const threadsMap = doc.getMap<string>("threads");

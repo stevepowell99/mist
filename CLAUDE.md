@@ -67,10 +67,10 @@ Each line is a rule; the section of `docs/technical-architecture.md` named in it
 
 ### Sync and saving (technical-architecture, "Drive sync and conflict safety")
 
-- **Content is the source of truth; a Drive `headRevisionId` is only a hint and a timestamp is decoration.** Decide "did it change?" by comparing bodies (`stripFrontmatter`), never by revision id or `modifiedTime`. Do not reintroduce version- or time-based "newer" logic.
+- **Content is the source of truth; a Drive `headRevisionId` is only a hint and a timestamp is decoration.** Decide "did it change?" by comparing content, never by revision id or `modifiedTime`; a Drive room compares whole files through `fileKey` (`app/lib/room-sync.ts`): the body, the file's own frontmatter and the comment threads, without their ids or timestamps. Do not reintroduce version- or time-based "newer" logic.
 - **Do not propose making gmist Drive-API-only** to dodge the multi-writer churn: the file being a real local and Obsidian file is the point of choosing Drive.
-- **A room writes to Drive only when Drive's body at write time equals its baseline (`lastCommitMd`), the body it last adopted or saved.** Any mismatch is refused, and the baseline moves only to text the room holds; never set it to a Drive version the room did not adopt.
-- **When the room and Drive have both changed, the editor asks which version to keep, case by case (Steve, 23 November 2026), and nothing is written to Drive until someone with the edit link chooses** (`VersionChooser`, enforced in the agent). The version not kept is saved alongside first, as `(drive copy …)` or `(gmist unsaved …)`; if that copy cannot be written, nothing is. A room with nothing unsaved takes an outside edit silently, but asks instead when Drive went back to a body it had saved or adopted, or shrank materially (local mode's `shouldOfferRatherThanTake`).
+- **A room writes to Drive only when Drive's content at write time equals its baseline (`lastCommitMd`), the file it last adopted or saved, `mist:` block included.** Any mismatch is refused, and the baseline moves only to text the room holds; never set it to a Drive version the room did not adopt.
+- **When the room and Drive have both changed, the editor asks which version to keep, case by case (Steve, 23 November 2026), and nothing is written to Drive until someone with the edit link chooses** (`VersionChooser`, enforced in the agent). The version not kept is saved alongside first, as `(drive copy …)` or `(gmist unsaved …)`; if that copy cannot be written, nothing is. A room with nothing unsaved takes an outside edit silently, threads included, but asks instead when Drive went back to a version it had saved or adopted, or shrank materially (local mode's `shouldOfferRatherThanTake`).
 - **`driveWrite` refuses a write without an expected revision, or when Drive reports none**, and reads the revision list back, so the text of an upload made between its check and its write is kept as a sibling.
 - **Every Drive read and write of a room runs through one chain** (`serial` in `agents/document.ts`); an open tab asks the room to look at Drive every 20 seconds, backing off to two minutes (`useQuietPoll`).
 - **One room per Drive file.** Its id comes from the file id (`roomIdForDriveFile`), so every open reaches the same room and share links stay valid; only the Worker may bind a room to a file (`INTERNAL_HEADER` on the create POST).
@@ -138,7 +138,6 @@ Reuse these; never re-inline or redefine them.
 
 ### Known limitation
 
-- Every comparison is on the body, so an outside edit to a Drive file's frontmatter alone is neither taken into its room nor protected from the room's next save.
 - A room made with a random id before rooms were one per file is still bound to its file and saves to it beside the file's own room, under the same invariant.
 
 ## Authoring decks and documents

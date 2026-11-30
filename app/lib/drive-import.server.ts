@@ -56,6 +56,7 @@ export async function importDriveFileToRoom(
 
   let drive: DriveMeta;
   let content: string;
+  let file: string;
   let driveVersion: string | null = null;
   try {
     const token = await getDriveAccessToken(env);
@@ -66,7 +67,8 @@ export async function importDriveFileToRoom(
     }
     drive = { fileId: meta.id, name: meta.name, folderId: meta.parents?.[0] };
     const read = await new DriveBackend(drive, env).read();
-    content = stripMistBanner(read.text);
+    file = read.text;
+    content = stripMistBanner(file);
     driveVersion = read.version;
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : "Drive read failed", status: 502 };
@@ -74,10 +76,11 @@ export async function importDriveFileToRoom(
 
   const { body, threads, frontmatter } = deserializeThreads(content);
   // The editor body carries the file's own YAML frontmatter (mist: block
-  // removed); save folds threads back into mist: on commit. driveVersion is
-  // the revision the seed was read at. Sent as the Worker (internalHeaders):
-  // the room accepts a Drive binding from nobody else.
-  const seed = JSON.stringify({ content: serializeThreads(body, [], frontmatter), threads, drive, driveVersion });
+  // removed); save folds threads back into mist: on commit. `file` is the
+  // file as read, the room's baseline, and driveVersion the revision it was
+  // read at. Sent as the Worker (internalHeaders): the room accepts a Drive
+  // binding from nobody else.
+  const seed = JSON.stringify({ content: serializeThreads(body, [], frontmatter), threads, file, drive, driveVersion });
   const post = async (id: string) => {
     const stub = await getAgentByName(env.DocumentAgent, id);
     return stub.fetch(
