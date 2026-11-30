@@ -1,72 +1,30 @@
 import { describe, it, expect } from "vitest";
-import { hideRanges } from "~/lib/cm-live-preview";
+import { markdownLanguage } from "@codemirror/lang-markdown";
+import { hideRanges, liveBlocks } from "~/lib/cm-live-preview";
 import { parseBib } from "~/lib/citations";
 
-/** The text each hidden range covers, which is easier to read than offsets. */
-function hidden(text: string, sel: { from: number; to: number }[] = []): string[] {
-  return hideRanges(text, sel).map((r) => text.slice(r.from, r.to));
+/** The text each range hidden with nothing in its place covers, which is
+ *  easier to read than offsets. */
+function hidden(text: string, opts: Parameters<typeof hideRanges>[1] = {}): string[] {
+  return hideRanges(text, opts)
+    .filter((r) => !r.show)
+    .map((r) => text.slice(r.from, r.to));
 }
 
-/** A bare cursor at `pos`. */
-const at = (pos: number) => [{ from: pos, to: pos }];
-
-describe("live preview hide ranges", () => {
-  it("hides a heading's hashes and the space after them", () => {
+describe("live view hides the inline marks", () => {
+  it("hides a heading's hashes and the space after them, as the line's prefix", () => {
     const text = "## Heading\n\nBody text.\n";
-    expect(hidden(text)).toEqual(["## "]);
+    const [r] = hideRanges(text);
+    expect(text.slice(r.from, r.to)).toBe("## ");
+    expect(r.prefix).toBe(true);
   });
 
-  it("reveals the hashes when the cursor is anywhere on that line", () => {
-    const text = "## Heading\n\nBody text.\n";
-    expect(hidden(text, at(text.indexOf("Heading") + 3))).toEqual([]);
-    // ...and hides them again from another line.
-    expect(hidden(text, at(text.indexOf("Body")))).toEqual(["## "]);
-  });
-
-  it("hides a closing hash run with the space before it", () => {
-    expect(hidden("### Heading ###\n")).toEqual(["### ", " ###"]);
-  });
-
-  it("hides a thematic break and marks its line as the rule", () => {
-    const text = "Above.\n\n---\n\nBelow.\n";
-    const ranges = hideRanges(text);
-    // The line entry is empty by definition, so only the marker range hides.
-    expect(ranges.filter((r) => r.to > r.from).map((r) => text.slice(r.from, r.to))).toEqual(["---"]);
-    const rule = ranges.find((r) => r.show && "line" in r.show);
-    expect((rule?.show as { line: string }).line).toBe("cm-lp-rule");
-  });
-
-  it("reveals a thematic break when the cursor is on its line", () => {
-    const text = "Above.\n\n---\n\nBelow.\n";
-    expect(hidden(text, at(text.indexOf("---") + 1))).toEqual([]);
-    // A setext underline is not a break, so it keeps its characters.
-    expect(hidden("Heading\n---\n\nBody.\n")).toEqual([]);
-  });
-
-  it("hides an Obsidian highlight's equals signs and marks the words", () => {
-    const text = "A ==really== good point.\n";
-    const ranges = hideRanges(text);
-    expect(ranges.filter((r) => !r.show).map((r) => text.slice(r.from, r.to))).toEqual(["==", "=="]);
-    const mark = ranges.find((r) => r.show && "mark" in r.show);
-    expect(text.slice(mark!.from, mark!.to)).toBe("really");
-  });
-
-  it("leaves a CriticMarkup highlight's delimiters alone", () => {
-    expect(hidden("A {==flagged==} point.\n")).toEqual([]);
-  });
-
-  it("turns a task's box into a checkbox and keeps its state", () => {
-    const text = "- [ ] open\n- [x] done\n";
-    const tasks = hideRanges(text).filter((r) => r.show && "task" in r.show);
-    expect(tasks.map((r) => text.slice(r.from, r.to))).toEqual(["- [ ]", "- [x]"]);
-    expect(tasks.map((r) => (r.show as { task: boolean }).task)).toEqual([false, true]);
-  });
-
-  it("leaves a plain bullet as a bullet", () => {
-    const text = "- plain\n";
-    const r = hideRanges(text);
-    expect(r.some((x) => x.show && "task" in x.show)).toBe(false);
-    expect(r.some((x) => x.show && "bullet" in x.show)).toBe(true);
+  it("hides a closing hash run with the space before it, which is not a prefix", () => {
+    const ranges = hideRanges("### Heading ###\n");
+    expect(ranges.map((r) => [r.from, r.to, !!r.prefix])).toEqual([
+      [0, 4, true],
+      [11, 15, false],
+    ]);
   });
 
   it("hides emphasis, strong, inline code and strikethrough marks", () => {
@@ -74,129 +32,100 @@ describe("live preview hide ranges", () => {
     expect(hidden(text)).toEqual(["**", "**", "_", "_", "`", "`", "~~", "~~"]);
   });
 
-  it("reveals an inline mark only from inside its own span", () => {
-    const text = "A **bold** word.\n";
-    const inside = text.indexOf("bold") + 2;
-    expect(hidden(text, at(inside))).toEqual([]);
-    // The word after it is a different span, so the marks stay hidden.
-    expect(hidden(text, at(text.indexOf("word")))).toEqual(["**", "**"]);
-  });
-
-  it("reveals at the span's own edges, so arrowing in reveals first", () => {
-    const text = "A **bold** word.\n";
-    const span = { from: text.indexOf("**"), to: text.indexOf("**") + 8 };
-    expect(hidden(text, at(span.from))).toEqual([]);
-    expect(hidden(text, at(span.to))).toEqual([]);
-    expect(hidden(text, at(span.from - 1))).toEqual(["**", "**"]);
-  });
-
-  it("hides a link's brackets and URL, leaving the text", () => {
-    const text = "See [the plan](https://example.com/x) for detail.\n";
+  it("hides a link's brackets and URL as one run, leaving the text", () => {
     // The trailing run is ONE range: the caret must not be able to sit at a
     // boundary inside it, which would put typed text into the URL.
-    expect(hidden(text)).toEqual(["[", "](https://example.com/x)"]);
-    expect(hidden(text, at(text.indexOf("plan")))).toEqual([]);
+    expect(hidden("See [the plan](https://example.com/x) for detail.\n")).toEqual(["[", "](https://example.com/x)"]);
   });
 
   it("merges touching hidden marks into one range", () => {
-    // Bold immediately inside italic: four marks, two contiguous runs.
-    const text = "A _**both**_ word.\n";
-    expect(hidden(text)).toEqual(["_**", "**_"]);
+    expect(hidden("A _**both**_ word.\n")).toEqual(["_**", "**_"]);
   });
 
-  it("replaces an image with the picture, and reveals it on the line", () => {
-    const text = "![alt text](img/pic.png)\n";
-    const [r] = hideRanges(text);
-    expect(text.slice(r.from, r.to)).toBe("![alt text](img/pic.png)");
-    expect(r.show).toEqual({ image: { alt: "alt text", src: "img/pic.png" } });
-    expect(hideRanges(text, at(3))).toEqual([]);
+  it("keeps a heading's prefix apart from a mark that follows it", () => {
+    // Backspace at the start removes `## ` and must not take the `**` with it.
+    const ranges = hideRanges("## **Bold** heading\n");
+    expect(ranges.map((r) => [r.from, r.to, !!r.prefix])).toEqual([
+      [0, 3, true],
+      [3, 5, false],
+      [9, 11, false],
+    ]);
   });
 
-  it("reads an image src written in angle brackets", () => {
-    const [r] = hideRanges("![](<img/a pic.png>)\n");
-    expect(r.show).toEqual({ image: { alt: "", src: "img/a pic.png" } });
-  });
-
-  it("shows a bullet list's dash as a bullet, and its numbers as they are", () => {
+  it("shows a bullet list's dash, and the space after it, as one bullet prefix", () => {
     const text = "- one\n- two\n\n1. first\n2. second\n";
     const marks = hideRanges(text);
-    expect(marks.map((r) => text.slice(r.from, r.to))).toEqual(["-", "-"]);
-    expect(marks.every((r) => r.show && "bullet" in r.show)).toBe(true);
-    // The cursor on a list line brings its dash back.
-    expect(hideRanges(text, at(2)).length).toBe(1);
+    expect(marks.map((r) => text.slice(r.from, r.to))).toEqual(["- ", "- "]);
+    expect(marks.every((r) => r.prefix && r.show && "bullet" in r.show)).toBe(true);
   });
 
-  it("never hides inside a CriticMarkup span", () => {
-    const text = "A {++**bold** insert++} here.\n";
-    expect(hidden(text)).toEqual([]);
+  it("turns a task's box into a checkbox and keeps its state", () => {
+    const text = "- [ ] open\n- [x] done\n";
+    const tasks = hideRanges(text).filter((r) => r.show && "task" in r.show);
+    expect(tasks.map((r) => text.slice(r.from, r.to))).toEqual(["- [ ] ", "- [x] "]);
+    expect(tasks.map((r) => (r.show as { task: boolean }).task)).toEqual([false, true]);
   });
 
-  it("treats a # inside a fenced code block as code, not a heading", () => {
-    const text = "Text.\n\n```py\n# not a heading\n```\n\n## Real heading\n";
-    expect(hidden(text)).toEqual(["## "]);
-  });
-
-  it("leaves a setext heading's underline alone", () => {
-    expect(hidden("Heading\n=======\n\nBody.\n")).toEqual([]);
-  });
-
-  it("shows an Obsidian image embed as the picture", () => {
-    const text = "Before.\n\n![[INTRAC MAP.png]]\n\nAfter.\n";
-    const img = hideRanges(text).find((r) => r.show && "image" in r.show);
-    expect(text.slice(img!.from, img!.to)).toBe("![[INTRAC MAP.png]]");
-    expect(img!.show).toEqual({ image: { alt: "", src: "INTRAC MAP.png" } });
-    // An alias becomes the alt text, and a note embed stays a wikilink.
-    expect(hideRanges("![[pic.png|A map]]\n")[0].show).toEqual({ image: { alt: "A map", src: "pic.png" } });
-    expect(hideRanges("![[Some note]]\n").some((r) => r.show && "image" in r.show)).toBe(false);
-  });
-
-  it("fades a Pandoc attribute block rather than hiding it", () => {
-    const text = "### Our approach {.rounded}\n";
-    const fades = hideRanges(text).filter((r) => r.show && "fade" in r.show);
-    expect(fades.map((r) => text.slice(r.from, r.to))).toEqual(["{.rounded}"]);
-    // An id and a dimension attribute count too; CriticMarkup never does.
-    expect(hideRanges("A [word]{#tag} here.\n").some((r) => r.show && "fade" in r.show)).toBe(true);
-    expect(hideRanges("A {++suggested++} word.\n").some((r) => r.show && "fade" in r.show)).toBe(false);
-  });
-
-  it("hides a blockquote's markers and styles the line", () => {
+  it("hides a blockquote's markers as prefixes and styles the line", () => {
     const text = "> A quoted line.\n> A second one.\n";
     const marks = hideRanges(text);
-    expect(marks.filter((r) => !r.show).map((r) => text.slice(r.from, r.to))).toEqual(["> ", "> "]);
+    expect(hidden(text)).toEqual(["> ", "> "]);
     expect(marks.filter((r) => r.show && "line" in r.show).length).toBe(2);
   });
 
-  it("colours a callout by its type and drops the [!tip] token", () => {
+  it("colours a callout by its type and drops the [!tip] token with the >", () => {
     const text = "> [!tip] Worth knowing\n> The body of the tip.\n";
     const marks = hideRanges(text);
     const lines = marks.filter((r) => r.show && "line" in r.show);
-    expect(lines.length).toBe(2);
     expect((lines[0].show as { line: string }).line).toContain("cm-lp-callout-tip");
-    // The `>` and the `[!tip]` token are contiguous, so they hide as one range.
-    expect(marks.some((r) => !r.show && text.slice(r.from, r.to) === "> [!tip] ")).toBe(true);
-    // An alias resolves to its colour bucket, as the renderer does.
-    const hint = hideRanges("> [!hint] X\n").filter((r) => r.show && "line" in r.show);
-    expect((hint[0].show as { line: string }).line).toContain("cm-lp-callout-tip");
+    expect(marks.some((r) => r.prefix && text.slice(r.from, r.to) === "> [!tip] ")).toBe(true);
   });
 
-  it("fades the Garden's --{.tip} markers and colours the block", () => {
-    const text = "--{.tip}\nThe quoted line.\n--\n\nAfter.\n";
-    const marks = hideRanges(text);
-    expect(marks.filter((r) => r.show && "fade" in r.show).map((r) => text.slice(r.from, r.to)))
-      .toEqual(["--{.tip}", "--"]);
-    const lines = marks.filter((r) => r.show && "line" in r.show);
-    expect(lines.length).toBe(1);
-    expect((lines[0].show as { line: string }).line).toContain("cm-lp-callout-tip");
+  it("hides Pandoc attributes and a span's brackets", () => {
+    expect(hidden("### Our approach {.rounded}\n")).toEqual(["### ", " {.rounded}".trim()]);
+    expect(hidden("A [word]{.yellow .hl} here.\n")).toEqual(["[", "]{.yellow .hl}"]);
+    // Its words are text, not a link.
+    const span = hideRanges("A [word]{.yellow} here.\n").find((r) => r.show && "mark" in r.show);
+    expect(span?.show).toEqual({ mark: "cm-lp-span" });
+  });
+
+  it("keeps a bare [label]'s brackets, since the reader's page prints them, in ink", () => {
+    const text = "A mark[^1], a [!tip]-free line and an uncited [@key].\n";
+    expect(hidden(text)).toEqual([]);
+    const spans = hideRanges(text).filter((r) => r.show && "mark" in r.show);
+    // A footnote mark is not a link to the parser at all, so it needs nothing.
+    expect(spans.map((r) => text.slice(r.from, r.to))).toEqual(["[!tip]", "[@key]"]);
+  });
+
+  it("hides an escape's backslash and inline HTML tags, and shows an entity as its character", () => {
+    const text = "A \\* star, x<br>y, <span class=\"a\">kept</span> &amp; more\n";
+    expect(hidden(text)).toEqual(["\\", "<br>", '<span class="a">', "</span>"]);
+    const entity = hideRanges(text).find((r) => r.show && "text" in r.show);
+    expect(entity?.show).toEqual({ text: { value: "&", cls: "" } });
+  });
+
+  it("draws a known icon shortcode as the icon and leaves anything else", () => {
+    const text = "A :rocket: at 12:30 and :not-an-icon-name:\n";
+    const icons = hideRanges(text).filter((r) => r.show && "icon" in r.show);
+    expect(icons.map((r) => text.slice(r.from, r.to))).toEqual([":rocket:"]);
+  });
+
+  it("hides an Obsidian highlight's equals signs and marks the words", () => {
+    const text = "A ==really== good point.\n";
+    expect(hidden(text)).toEqual(["==", "=="]);
+  });
+
+  it("replaces an image with the picture", () => {
+    const text = "![alt text](img/pic.png)\n";
+    const [r] = hideRanges(text);
+    expect(text.slice(r.from, r.to)).toBe(text.trim());
+    expect(r.show).toEqual({ image: { alt: "alt text", src: "img/pic.png" } });
+    expect(hideRanges("![](<img/a pic.png>)\n")[0].show).toEqual({ image: { alt: "", src: "img/a pic.png" } });
   });
 
   it("shows a wikilink's words, not its target", () => {
     const text = "See [[Some page|the words to show]] and [[Another page]].\n";
-    const marked_ = hideRanges(text).filter((r) => r.show && "mark" in r.show);
-    expect(marked_.map((r) => text.slice(r.from, r.to))).toEqual(["the words to show", "Another page"]);
-    // The brackets and the target go; the cursor on the line brings them back.
-    expect(hideRanges(text).filter((r) => !r.show).map((r) => text.slice(r.from, r.to)))
-      .toEqual(["[[Some page|", "]]", "[[", "]]"]);
-    expect(hideRanges(text, at(6))).toEqual([]);
+    expect(hidden(text)).toEqual(["[[Some page|", "]]", "[[", "]]"]);
   });
 
   it("shows a citation as its reference, and wins over the link brackets", () => {
@@ -204,21 +133,106 @@ describe("live preview hide ranges", () => {
       "@article{powell2020causal,\n title = {Causal mapping},\n author = {Powell, Stephen and Copestake, James},\n year = {2020}\n}",
     );
     const text = "In brackets [@powell2020causal] and bare @powell2020causal here.\n";
-    const cites = hideRanges(text, [], bib).filter((r) => r.show && "text" in r.show);
+    const cites = hideRanges(text, { bib }).filter((r) => r.show && "text" in r.show);
     expect(cites.map((c) => (c.show as { text: { value: string } }).text.value)).toEqual([
       "(Powell & Copestake 2020)",
       "Powell & Copestake (2020)",
     ]);
-    // Nothing else is left decorating the bracket citation's own characters.
-    const inside = hideRanges(text, [], bib).filter(
-      (r) => r.from >= text.indexOf("[@") && r.to <= text.indexOf("]") + 1 && !(r.show && "text" in r.show),
-    );
-    expect(inside).toEqual([]);
-    // No library, no change: the key stays as written.
-    expect(hideRanges(text).some((r) => r.show && "text" in r.show)).toBe(false);
+    expect(hidden(text, { bib })).toEqual([]);
+  });
+
+  it("treats marks inside code as code", () => {
+    expect(hidden("Text.\n\n```py\n# not a heading **x**\n```\n\n## Real heading\n")).toEqual(["## "]);
+    expect(hidden("A `{++x++} and **y**` here.\n")).toEqual(["`", "`"]);
   });
 
   it("hides nothing in a plain paragraph", () => {
-    expect(hidden("Just a sentence with no marks at all.\n")).toEqual([]);
+    expect(hideRanges("Just a sentence with no marks at all.\n")).toEqual([]);
+  });
+
+  it("does not depend on the selection: there is none to give it", () => {
+    // The old reveal rule took the selection; the rule now has no such input.
+    expect(hideRanges.length).toBeLessThanOrEqual(2);
+  });
+});
+
+describe("live view hides CriticMarkup delimiters", () => {
+  it("hides an addition's and a deletion's braces and keeps their words", () => {
+    expect(hidden("A {++new++} and {--old--} word.\n")).toEqual(["{++", "++}", "{--", "--}"]);
+  });
+
+  it("hides a substitution's braces and its arrow", () => {
+    expect(hidden("A {~~old~>new~~} word.\n")).toEqual(["{~~", "~>", "~~}"]);
+  });
+
+  it("hides a highlight's braces and shows its comment as a marker", () => {
+    const text = "A {==flagged==}{>>why?<<} point.\n";
+    // The highlight's closer and the comment touch, but a marker is drawn, so
+    // the two stay apart: the closer hides, the comment is the marker.
+    expect(hidden(text)).toEqual(["{==", "==}"]);
+    const noteRange = hideRanges(text).find((r) => r.show && "note" in r.show)!;
+    expect(text.slice(noteRange.from, noteRange.to)).toBe("{>>why?<<}");
+  });
+
+  it("keeps a comment's words where they are its only copy", () => {
+    expect(hidden("A note{>>check this<<} here.\n", { inlineComments: true })).toEqual(["{>>", "<<}"]);
+  });
+
+  it("hides the marks inside a suggestion too, merged with its braces", () => {
+    expect(hidden("A {++**bold** insert++} here.\n")).toEqual(["{++**", "**", "++}"]);
+  });
+
+  it("leaves the marks of a construct that crosses a suggestion's edge", () => {
+    // The strong opens outside the addition and closes inside it: the two
+    // grammars disagree, so its asterisks stay and only the braces go.
+    expect(hidden("**bo{++ld** x++} y\n")).toEqual(["{++", "++}"]);
+  });
+
+  it("never hides inside a long suggestion only partly in the range decorated", () => {
+    // The spans come from the whole text, so a closer far below still pairs.
+    const text = `{++${"word ".repeat(200)}++}\n`;
+    expect(hidden(text)).toEqual(["{++", "++}"]);
+  });
+});
+
+describe("live view draws the blocks", () => {
+  const blocks = (text: string) =>
+    liveBlocks(text, markdownLanguage.parser.parse(text)).blocks.map((b) => [b.kind, text.slice(b.from, b.to)]);
+
+  it("draws a table, a code block, a diagram and a rule, each over whole lines", () => {
+    const text =
+      "Intro.\n\n| a | b |\n| --- | --- |\n| 1 | 2 |\n\n```js\nlet x;\n```\n\n```mermaid\nflowchart LR\nA-->B\n```\n\n---\n\nEnd.\n";
+    expect(blocks(text)).toEqual([
+      ["table", "| a | b |\n| --- | --- |\n| 1 | 2 |"],
+      ["code", "```js\nlet x;\n```"],
+      ["mermaid", "```mermaid\nflowchart LR\nA-->B\n```"],
+      ["rule", "---"],
+    ]);
+  });
+
+  it("draws a fenced div and an SVG as parts, owning what is inside them", () => {
+    const text = "::: {.card}\n| a |\n| - |\n:::\n\n<svg viewBox=\"0 0 1 1\">\n\n<rect/>\n</svg>\n\nAfter.\n";
+    expect(blocks(text)).toEqual([
+      ["part", "::: {.card}\n| a |\n| - |\n:::"],
+      ["part", '<svg viewBox="0 0 1 1">\n\n<rect/>\n</svg>'],
+    ]);
+  });
+
+  it("hides frontmatter, style blocks, HTML comments and the Garden's callout markers", () => {
+    const text = "---\ntitle: x\n---\n\n<!-- a note -->\n\n<style>\n.a{}\n</style>\n\n--{.tip}\nThe tip.\n--\n\nText.\n";
+    expect(blocks(text)).toEqual([
+      ["hide", "---\ntitle: x\n---"],
+      ["hide", "<!-- a note -->"],
+      ["hide", "<style>\n.a{}\n</style>"],
+      ["hide", "--{.tip}"],
+      ["hide", "--"],
+    ]);
+  });
+
+  it("draws every slide of a deck as a card, and hides what is between them", () => {
+    const text = "---\nformat: revealjs\n---\n\n## One\n\nA.\n\n---\n\n## Two\n\n| a |\n| - |\n";
+    const { deck } = liveBlocks(text, markdownLanguage.parser.parse(text));
+    expect(deck).toBe(true);
+    expect(blocks(text).map((b) => b[0])).toEqual(["hide", "slide", "hide", "slide"]);
   });
 });

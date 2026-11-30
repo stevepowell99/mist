@@ -1,0 +1,254 @@
+import { describe, it, expect } from "vitest";
+import { markdownLanguage } from "@codemirror/lang-markdown";
+import { hideRanges, liveBlocks } from "~/lib/cm-live-preview";
+import {
+  backspaceAt,
+  copyText,
+  deleteForwardAt,
+  keepMarks,
+  linkAt,
+  safeInsert,
+  snapCaret,
+  type LiveEdit,
+  type LiveModel,
+} from "~/lib/live-edit";
+
+/**
+ * Live view hides every mark and draws every block, so the keys must act on
+ * what a reader sees. Each case writes the caret as `|` in the text.
+ */
+
+const parse = (text: string) => markdownLanguage.parser.parse(text);
+
+function model(text: string): LiveModel {
+  return { text, hides: hideRanges(text), blocks: liveBlocks(text, parse(text)).blocks };
+}
+
+/** Split "ab|c" into the text and the caret position. */
+function caret(marked: string): { text: string; pos: number } {
+  const pos = marked.indexOf("|");
+  return { text: marked.slice(0, pos) + marked.slice(pos + 1), pos };
+}
+
+/** Apply an edit and show the result with the caret as `|`. */
+function show(text: string, edit: LiveEdit | null): string {
+  if (!edit) return "(nothing)";
+  let out = text;
+  const cursor = edit.cursor;
+  for (const c of [...edit.changes].sort((a, b) => b.from - a.from)) {
+    out = out.slice(0, c.from) + (c.insert ?? "") + out.slice(c.to);
+  }
+  return out.slice(0, cursor) + "|" + out.slice(cursor);
+}
+
+const back = (marked: string, suggest = false) => {
+  const { text, pos } = caret(marked);
+  return show(text, backspaceAt(model(text), pos, suggest));
+};
+const fwd = (marked: string, suggest = false) => {
+  const { text, pos } = caret(marked);
+  return show(text, deleteForwardAt(model(text), pos, suggest));
+};
+
+/** A deletion of [from, to) in edit mode, through `keepMarks`, as the result text. */
+function del(text: string, from: number, to: number, insert = ""): string {
+  const { ranges, insertAt } = keepMarks(text, parse(text), from, to, insert.length > 0);
+  let out = text;
+  const changes = [...ranges.map((r) => ({ ...r, insert: "" })), ...(insert ? [{ from: insertAt, to: insertAt, insert }] : [])];
+  for (const c of changes.sort((a, b) => b.from - a.from || b.to - a.to)) out = out.slice(0, c.from) + c.insert + out.slice(c.to);
+  return out;
+}
+
+describe("Backspace and Delete act on what a reader sees", () => {
+  it("deletes the visible letter before a hidden closing mark, not the mark", () => {
+    expect(back("A **bold**| word")).toBe("A **bol|** word");
+    expect(back("A **bold|** word")).toBe("A **bol|** word");
+  });
+
+  it("deletes the letter before a link from just after its hidden URL", () => {
+    expect(back("See [plan](https://x.org)| now")).toBe("See [pla|](https://x.org) now");
+  });
+
+  it("deletes forward past a hidden opening mark, the caret staying put", () => {
+    expect(fwd("A |**bold** word")).toBe("A |**old** word");
+    expect(fwd("A |[plan](u) x")).toBe("A |[lan](u) x");
+  });
+
+  it("steps over hidden CriticMarkup braces to the letter beside them", () => {
+    expect(back("x {++ab++}| y")).toBe("x {++a|++} y");
+    expect(fwd("x |{--ab--} y")).toBe("x |{--b--} y");
+  });
+
+  it("never deletes a comment's marker", () => {
+    // The comment is skipped, and the letter before it goes.
+    expect(back("Text{>>a note<<}| more")).toBe("Tex|{>>a note<<} more");
+  });
+
+  it("deletes a picture, an icon or an entity whole", () => {
+    expect(back("A ![x](p.png)| b")).toBe("A | b");
+    expect(back("A :rocket:| b")).toBe("A | b");
+    expect(fwd("A |&amp; b")).toBe("A | b");
+  });
+
+  it("at the start of a heading, quote or list item removes its hidden prefix", () => {
+    expect(back("Para\n\n## |Heading\n")).toBe("Para\n\n|Heading\n");
+    expect(back("> |Quoted\n")).toBe("|Quoted\n");
+    expect(back("- one\n- |two\n")).toBe("- one\n|two\n");
+    expect(back("- [ ] |task\n")).toBe("|task\n");
+    // Only the prefix: a bold mark straight after it stays.
+    expect(back("## |**Bold** heading\n".replace("|**", "**|").replace("## **|", "## |**"))).toBe("|**Bold** heading\n");
+  });
+
+  it("in suggest mode, at a prefix, steps to the line above instead", () => {
+    expect(back("Para\n## |Heading\n", true)).toBe("Para|\n## Heading\n");
+  });
+
+  it("joins a plain line onto the one above", () => {
+    expect(back("One\n|Two\n")).toBe("One|Two\n");
+    expect(fwd("One|\nTwo\n")).toBe("One|Two\n");
+  });
+
+  it("with Delete at a line's end, takes the next line's prefix with the newline", () => {
+    expect(fwd("One|\n## Two\n")).toBe("One|Two\n");
+    expect(fwd("One|\n## Two\n", true)).toBe("One\n## |Two\n");
+  });
+
+  it("never joins a line onto a drawn block, or brings one up against it", () => {
+    const table = "| a |\n| - |\n";
+    expect(back(`${table}|After.\n`)).toBe("(nothing)");
+    // The blank line after a table keeps the next paragraph out of the table.
+    expect(back(`${table}\n|After.\n`)).toBe("(nothing)");
+    expect(fwd(`Before.|\n\n${table}`)).toBe("(nothing)");
+    // An ordinary blank line between paragraphs goes as usual.
+    expect(back("One\n\n|Two\n")).toBe("One\n|Two\n");
+  });
+
+  it("does nothing at the very start", () => {
+    expect(back("|Text")).toBe("(nothing)");
+    expect(back("## |Text").replace("|", "")).toBe("Text");
+  });
+});
+
+describe("deleting a selection in edit mode keeps the marks it cuts into", () => {
+  it("deleting the last letter of a bold word leaves no empty ****", () => {
+    expect(del("A **b** c", 4, 5)).toBe("A  c");
+    expect(del("A `x` c", 3, 4)).toBe("A  c");
+    expect(del("A [t](u) c", 3, 4)).toBe("A  c");
+  });
+
+  it("keeps the closing mark of a span the selection starts inside", () => {
+    // "ld w" selected out of "A **bold** word": the ** after "ld" stays.
+    expect(del("A **bold** word", 6, 12)).toBe("A **bo**ord");
+  });
+
+  it("keeps the opening mark of a span the selection ends inside", () => {
+    // "word bo" selected: the ** before "bo" stays.
+    expect(del("A word **bold** x", 2, 11)).toBe("A **ld** x");
+  });
+
+  it("deletes a span whole when the selection covers it", () => {
+    expect(del("A **bold** word", 2, 10)).toBe("A  word");
+  });
+
+  it("types a replacement inside the span it replaces", () => {
+    expect(del("A **bold** word", 4, 8, "X")).toBe("A **X** word");
+    expect(del("A **bold** word", 6, 13, "X")).toBe("A **boX**rd");
+  });
+
+  it("does the same for CriticMarkup braces", () => {
+    expect(del("A {++new++} x", 6, 12)).toBe("A {++n++}x");
+    expect(del("A {++n++} x", 5, 6)).toBe("A  x");
+  });
+});
+
+describe("the caret never rests where typing would show markdown", () => {
+  it("lands after a line's hidden prefix, never before it", () => {
+    const { text, pos } = caret("Para\n|## Heading\n");
+    expect(snapCaret(model(text), pos, true)).toBe(text.indexOf("Heading"));
+    const list = caret("x\n|- item\n");
+    expect(snapCaret(model(list.text), list.pos, false)).toBe(list.text.indexOf("item"));
+  });
+
+  it("moves out of a drawn block the way it was going", () => {
+    const text = "Before.\n\n| a |\n| - |\n\nAfter.\n";
+    const m = model(text);
+    const inTable = text.indexOf("| a");
+    expect(snapCaret(m, inTable, true)).toBe(text.indexOf("| - |") + 6); // the blank line after
+    expect(snapCaret(m, inTable, false)).toBe(text.indexOf("| a") - 1); // the blank line before
+  });
+
+  it("leaves a caret alone where there is nowhere else", () => {
+    const text = "| a |\n| - |";
+    expect(snapCaret(model(text), 2, true)).toBe(2);
+  });
+});
+
+describe("typing next to a drawn block", () => {
+  const table = "| a |\n| - |\n";
+
+  it("never types into a block", () => {
+    const text = `x\n\n${table}`;
+    expect(safeInsert(model(text), text.indexOf("| a"), text.indexOf("| a"), "X")).toBe("drop");
+    expect(safeInsert(model(text), text.indexOf("a |"), text.indexOf("a |") + 1, "")).toBe("drop");
+  });
+
+  it("keeps the blank line that separates a block from what is typed", () => {
+    const text = `${table}\nAfter.\n`;
+    const blank = table.length;
+    expect(safeInsert(model(text), blank, blank, "X")).toEqual({ from: blank, to: blank, insert: "\nX", cursor: blank + 2 });
+    const before = `Before.\n\n${table}`;
+    const gap = "Before.\n".length;
+    expect(safeInsert(model(before), gap, gap, "X")).toEqual({ from: gap, to: gap, insert: "X\n", cursor: gap + 1 });
+  });
+
+  it("puts typing at a line's start after its hidden prefix", () => {
+    const text = "## Heading\n";
+    expect(safeInsert(model(text), 0, 0, "X")).toEqual({ from: 3, to: 3, insert: "X", cursor: 4 });
+  });
+
+  it("lets ordinary typing through", () => {
+    expect(safeInsert(model("Some text.\n"), 4, 4, "X")).toBeNull();
+  });
+
+  it("allows deleting a block whole", () => {
+    const text = `x\n\n${table}\ny\n`;
+    const from = text.indexOf("| a");
+    expect(safeInsert(model(text), from - 1, from + table.length, "")).toBeNull();
+  });
+});
+
+describe("a copy closes the spans it cuts into", () => {
+  const copy = (text: string, from: number, to: number) => copyText(text, parse(text), from, to);
+
+  it("copies part of a bold word as bold", () => {
+    const text = "A **bold** word";
+    expect(copy(text, 5, 13)).toBe("**old** wo");
+    expect(copy(text, 0, 6)).toBe("A **bo**");
+  });
+
+  it("copies part of a link's words as the link", () => {
+    expect(copy("See [the plan](u) now", 9, 21)).toBe("[plan](u) now");
+  });
+
+  it("copies a whole span as it is", () => {
+    expect(copy("A **bold** word", 2, 10)).toBe("**bold**");
+  });
+
+  it("leaves out the braces of a suggestion it cuts into", () => {
+    expect(copy("A {++new++} x", 6, 13)).toBe("ew x");
+    expect(copy("A {++new++} x", 0, 13)).toBe("A {++new++} x");
+  });
+});
+
+describe("the link under the caret", () => {
+  it("finds the link and its address", () => {
+    const text = "See [the plan](https://example.com/x) now.";
+    expect(linkAt(text, parse(text), text.indexOf("plan"))).toEqual({
+      from: 4,
+      to: text.indexOf(" now"),
+      url: "https://example.com/x",
+      urlFrom: text.indexOf("https"),
+    });
+    expect(linkAt(text, parse(text), 1)).toBeNull();
+  });
+});

@@ -4,60 +4,88 @@ import {
   ViewPlugin,
   WidgetType,
   keymap,
+  showTooltip,
   type DecorationSet,
+  type Tooltip,
   type ViewUpdate,
 } from "@codemirror/view";
-import { Prec, RangeSetBuilder, StateField, type EditorState } from "@codemirror/state";
+import {
+  Annotation,
+  EditorSelection,
+  EditorState,
+  Facet,
+  Prec,
+  RangeSetBuilder,
+  StateField,
+  Transaction,
+  type Text,
+} from "@codemirror/state";
 import { syntaxTree, HighlightStyle, syntaxHighlighting } from "@codemirror/language";
 import { markdownLanguage } from "@codemirror/lang-markdown";
 import { tags } from "@lezer/highlight";
-import type { SyntaxNodeRef, Tree } from "@lezer/common";
-import { marked } from "marked";
-import DOMPurify from "dompurify";
+import type { SyntaxNode, SyntaxNodeRef, Tree } from "@lezer/common";
 import { MERMAID_START, runMermaid } from "./mermaid";
-import { closeTagEnd } from "./html-tags";
-import { criticSpans } from "./critic";
+import { criticSpans, type CriticSpan } from "./critic";
 import { CALLOUT_ALIAS, divFence, isSlideDeck, slideSpans, stripFrontmatter } from "./slides-build";
 import { slideLiveHtml } from "./slide-thumb";
 import { citationSpans, type BibLibrary } from "./citations";
 import { bibOf } from "./cm-citations";
+import { hasIcon, renderIcon } from "./icons";
+import {
+  backspaceAt,
+  copyText,
+  deleteForwardAt,
+  keepMarks,
+  linkAt,
+  safeInsert,
+  snapCaret,
+  type LiveModel,
+} from "./live-edit";
+import { closeTagEnd } from "./html-tags";
+import { wrap } from "./cm-shortcuts";
 
 /**
- * Live preview (the fourth View): the markdown syntax marks recede while you
- * write and come back on the line, or in the span, you are working on. The
- * document is untouched, as everywhere else in this editor: these are replace
- * decorations painted over the same `Y.Text` bytes, so save, sync, CriticMarkup
- * and the comment threads all see exactly what they saw before.
+ * Live view (the fourth View) reads like the page: no markdown syntax shows,
+ * whatever the cursor does, and the source is seen only in Split. The document
+ * is untouched, as everywhere else in this editor: these are decorations
+ * painted over the same `Y.Text` bytes, so save, sync, CriticMarkup and the
+ * comment threads all see exactly what they saw before.
  *
- * The hide/reveal decision is the pure `hideRanges` below, so it tests without a
- * DOM. Two reveal rules:
- *  - a heading's `#` run reveals when the selection touches that LINE;
- *  - an inline mark reveals when the selection touches its parent span, that
- *    span's own edges included, so arrowing in from outside reveals first.
- * Nothing inside a CriticMarkup span is ever hidden: there the delimiters are
- * the content under review.
+ * Two layers, both pure at their core so they test without a DOM:
+ *  - `hideRanges` (the view plugin): the inline marks, hidden for good. Heading
+ *    hashes, emphasis, links, list and quote markers, attributes, escapes, and
+ *    the CriticMarkup delimiters, which leaves each suggestion and comment shown
+ *    by its styling alone.
+ *  - `liveBlocks` (the state field): everything that is more than a line of
+ *    prose is drawn and stays drawn: tables, `:::` divs, raw HTML and SVG, code
+ *    and diagrams, rules, and in a deck every slide; frontmatter and the lines
+ *    that draw nothing are hidden. A click on a drawn block opens Split with the
+ *    editor's cursor at that block (`openSource`).
  *
- * For a deck (`isSlideDeck`) the same View also renders each slide as the
- * slide, not just the generic marks: see the block constructs further down.
+ * The editing rules that keep a hidden mark from being half-deleted or typed
+ * into are in `live-edit.ts`.
  */
 
 export interface HideRange {
   from: number;
   to: number;
   /** What replaces the range. Nothing by default; a list mark becomes a real
-   *  bullet, an image becomes the picture itself, an attribute block is dimmed
-   *  rather than hidden (it is authoring detail, but you need to see it), a
-   *  task's `- [x]` becomes a checkbox, and a
-   *  line entry styles a whole line (a quote, a callout, a rule, a lone
-   *  picture). */
+   *  bullet, an image becomes the picture itself, a task's `- [x]` a checkbox,
+   *  a comment a marker (its words are in the comments panel), an icon
+   *  shortcode the icon, and a line entry styles a whole line (a quote, a
+   *  callout). */
   show?:
     | { bullet: true }
     | { image: { src: string; alt: string } }
-    | { fade: true }
     | { line: string }
     | { task: boolean }
     | { mark: string }
-    | { text: { value: string; cls: string } };
+    | { text: { value: string; cls: string } }
+    | { note: true }
+    | { icon: string };
+  /** A line's hidden prefix: a heading's `## `, a quote's `> `, a list's `- `.
+   *  The caret never rests before one, and Backspace after one removes it. */
+  prefix?: true;
 }
 
 interface Ctx {
@@ -65,24 +93,17 @@ interface Ctx {
   read: (from: number, to: number) => string;
   /** The line containing `pos`, in absolute positions. */
   lineAt: (pos: number) => { from: number; to: number };
-  sel: readonly { from: number; to: number }[];
+  /** Every CriticMarkup span in the document. A span is only a span once its
+   *  closer is found, which for a long suggestion can be far below the lines
+   *  being decorated, so these come from the whole text. */
+  critic: readonly CriticSpan[];
+  /** Comments as markers, their words being in the comments panel (the Drive
+   *  editor). False where the text is the comment's only copy (the local
+   *  editor): there its words stay, and only the braces go. */
+  notes: boolean;
   /** The document's BibTeX library, when it has one, for showing a citation as
    *  the reference it stands for. */
   bib?: BibLibrary | null;
-}
-
-/** Does any selection range touch the line holding [from, to]? */
-function selTouchesLine(ctx: Ctx, pos: number): boolean {
-  const line = ctx.lineAt(pos);
-  return ctx.sel.some((r) => r.from <= line.to && r.to >= line.from);
-}
-
-/** Does any selection range touch the span, its own edges included? Edge-
- *  inclusive is what makes arrowing in from outside reveal the marks on the step
- *  that reaches the span, rather than one step later with the caret inside
- *  hidden text. */
-function selTouchesSpan(ctx: Ctx, from: number, to: number): boolean {
-  return ctx.sel.some((r) => r.from <= to && r.to >= from);
 }
 
 /** Whitespace run after `pos`, so `## ` hides whole and the text does not indent. */
@@ -99,17 +120,54 @@ function spacesBefore(ctx: Ctx, pos: number, limit: number): number {
   return start;
 }
 
+const ENTITIES: Record<string, string> = {
+  amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " ", ndash: "–", mdash: "—",
+  hellip: "…", lsquo: "‘", rsquo: "’", ldquo: "“", rdquo: "”", copy: "©",
+  times: "×", rarr: "→", larr: "←", eacute: "é",
+};
+
+/** The character an HTML entity stands for, or null for one not known here. */
+function decodeEntity(raw: string): string | null {
+  const m = /^&(?:#(\d+)|#[xX]([0-9a-fA-F]+)|(\w+));$/.exec(raw);
+  if (!m) return null;
+  const code = m[1] ? parseInt(m[1], 10) : m[2] ? parseInt(m[2], 16) : null;
+  if (code !== null) return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : null;
+  return ENTITIES[m[3]] ?? null;
+}
+
+/** A link label with no address and no attributes after it, `[words]`: `marked`
+ *  prints it as written, brackets and all, unless the file defines it. */
+function bareLabel(link: SyntaxNode, ctx: Ctx): boolean {
+  return (
+    !link.getChild("URL") && link.getChildren("LinkMark").length === 2 && ctx.read(link.to, link.to + 1) !== "{"
+  );
+}
+
+/** Does the inline node [a, b] cut across a CriticMarkup span's edge? Then its
+ *  marks stay, since hiding half of a construct the two grammars read
+ *  differently would hide the wrong characters. */
+function crossesCritic(ctx: Ctx, a: number, b: number): boolean {
+  return ctx.critic.some((s) => (a < s.from && b > s.from && b < s.to) || (a > s.from && a < s.to && b > s.to));
+}
+
 /**
- * Walk the parsed tree between `from` and `to` and return the mark ranges to
- * hide, ordered and non-overlapping. Positions are the tree's own, which for the
- * editor are absolute document positions.
+ * Walk the parsed tree between `from` and `to` and return the ranges to hide,
+ * ordered and non-overlapping. Positions are the tree's own, which for the
+ * editor are absolute document positions. Nothing here reads the selection:
+ * in Live view a mark is hidden wherever the cursor is.
  */
 function collect(tree: Tree, ctx: Ctx, from: number, to: number): HideRange[] {
   const out: HideRange[] = [];
-  const add = (a: number, b: number, show?: HideRange["show"]) => {
+  /** A callout's `[!tip] ` token, which the parser reads as a link label and
+   *  so marks its brackets; added after the walk, which lets it claim them. */
+  const calloutTokens: { from: number; to: number }[] = [];
+  const add = (a: number, b: number, show?: HideRange["show"], prefix = false) => {
     // A line entry is empty by definition (it styles the line, not a range).
-    if (b > a || (show && "line" in show)) out.push({ from: a, to: b, ...(show ? { show } : {}) });
+    if (b > a || (show && "line" in show)) {
+      out.push({ from: a, to: b, ...(show ? { show } : {}), ...(prefix ? { prefix: true as const } : {}) });
+    }
   };
+  const inline = (parent: { from: number; to: number }) => !crossesCritic(ctx, parent.from, parent.to);
 
   tree.iterate({
     from,
@@ -122,73 +180,69 @@ function collect(tree: Tree, ctx: Ctx, from: number, to: number): HideRange[] {
           // ATX only. A setext underline is also a HeaderMark, and hiding it
           // would leave the heading text looking like a plain paragraph.
           if (!/^ATXHeading/.test(parent.name)) return;
-          if (selTouchesLine(ctx, n.from)) return;
           const line = ctx.lineAt(n.from);
-          if (n.from <= line.from + 3) add(n.from, spacesAfter(ctx, n.to, line.to));
+          if (n.from <= line.from + 3) add(n.from, spacesAfter(ctx, n.to, line.to), undefined, true);
           // A closing run (`## Heading ##`) takes the space before it instead.
           else add(spacesBefore(ctx, n.from, line.from), n.to);
           return;
         }
         case "EmphasisMark":
         case "StrikethroughMark":
-          if (!selTouchesSpan(ctx, parent.from, parent.to)) add(n.from, n.to);
+          if (inline(parent)) add(n.from, n.to);
           return;
         case "CodeMark":
-          // Also the fence of a code block, whose content is not styled here.
-          if (parent.name !== "InlineCode") return;
-          if (!selTouchesSpan(ctx, parent.from, parent.to)) add(n.from, n.to);
+          // Also the fence of a code block, which is drawn whole.
+          if (parent.name === "InlineCode" && inline(parent)) add(n.from, n.to);
           return;
+        case "Link": {
+          // A Pandoc span, `[words]{.teal}`, which the parser reads as a link
+          // label: its words are text, not a link, so they lose the link colour.
+          // A bare `[words]` (a footnote mark, an uncited `[@key]`) is printed as
+          // written on the reader's page, so it keeps its brackets, in ink.
+          const marks = n.node.getChildren("LinkMark");
+          if (!n.node.getChild("URL") && marks.length >= 2 && ctx.read(n.to, n.to + 1) === "{") {
+            add(marks[0].to, marks[1].from, { mark: "cm-lp-span" });
+          } else if (bareLabel(n.node, ctx)) {
+            add(n.from, n.to, { mark: "cm-lp-span" });
+          }
+          return;
+        }
         case "LinkMark":
         case "URL":
         case "LinkTitle":
           // A Link only. An image's own marks are handled by the Image branch,
           // which replaces the whole thing with the picture.
-          if (parent.name !== "Link") return;
-          if (!selTouchesSpan(ctx, parent.from, parent.to)) add(n.from, n.to);
+          if (parent.name === "Link" && inline(parent) && !bareLabel(parent, ctx)) add(n.from, n.to);
           return;
         case "ListMark": {
-          // A bullet list's `-`, `*` or `+` becomes a real bullet. An ordered
-          // list keeps its numbers, which carry meaning.
+          // A bullet list's `-`, `*` or `+` becomes a real bullet, taking the
+          // space after it, so the bullet and the text are one prefix. An
+          // ordered list keeps its numbers, which carry meaning.
           if (parent.name !== "ListItem" || parent.node.parent?.name !== "BulletList") return;
-          if (selTouchesLine(ctx, n.from)) return;
+          const line = ctx.lineAt(n.from);
           // Obsidian's task, `- [ ]` or `- [x]`: the mark and the box together
           // become the one checkbox `marked` renders in the Preview pane.
-          const task = /^[ \t]\[([ xX])\](?=[ \t]|$)/.exec(ctx.read(n.to, ctx.lineAt(n.from).to));
+          const task = /^[ \t]\[([ xX])\](?=[ \t]|$)/.exec(ctx.read(n.to, line.to));
           if (task) {
-            add(n.from, n.to + task[0].length, { task: task[1] !== " " });
+            add(n.from, spacesAfter(ctx, n.to + task[0].length, line.to), { task: task[1] !== " " }, true);
             return;
           }
-          add(n.from, n.to, { bullet: true });
-          return;
-        }
-        case "HorizontalRule": {
-          // `---`, `***` or `___` alone on a line becomes the rule it draws.
-          // The markers are hidden and the line carries the rule itself, so an
-          // empty line is never left behind; put the cursor on the line to get
-          // the characters back, as for a heading.
-          if (selTouchesLine(ctx, n.from)) return;
-          add(ctx.lineAt(n.from).from, ctx.lineAt(n.from).from, { line: "cm-lp-rule" });
-          add(n.from, n.to);
+          add(n.from, spacesAfter(ctx, n.to, line.to), { bullet: true }, true);
           return;
         }
         case "Image": {
-          // The picture itself, in place of its markup. Line-based reveal, as
-          // for a heading: put the cursor on the line to edit the source. The
-          // pattern is the one `rewriteImages` uses, angle-bracket form included
-          // (which is how a path with spaces must be written).
-          if (selTouchesLine(ctx, n.from)) return;
-          const m = /^!\[([^\]]*)\]\(\s*(?:<([^>]+)>|([^)\s]+))(?:\s+"[^"]*")?\s*\)$/.exec(
-            ctx.read(n.from, n.to),
-          );
+          // The picture itself, in place of its markup. The pattern is the one
+          // `rewriteImages` uses, angle-bracket form included (which is how a
+          // path with spaces must be written).
+          const m = /^!\[([^\]]*)\]\(\s*(?:<([^>]+)>|([^)\s]+))(?:\s+"[^"]*")?\s*\)$/.exec(ctx.read(n.from, n.to));
           if (!m) return;
           add(n.from, n.to, { image: { alt: m[1], src: (m[2] ?? m[3]).trim() } });
           return;
         }
         case "QuoteMark": {
           // The `>` of a blockquote, with the line styled as a quote instead.
-          if (selTouchesLine(ctx, n.from)) return;
           const line = ctx.lineAt(n.from);
-          add(n.from, spacesAfter(ctx, n.to, line.to));
+          add(n.from, spacesAfter(ctx, n.to, line.to), undefined, true);
           return;
         }
         case "Blockquote": {
@@ -204,13 +258,33 @@ function collect(tree: Tree, ctx: Ctx, from: number, to: number): HideRange[] {
             if (line.to >= n.to) break;
             p = line.to + 1;
           }
-          if (cm && !selTouchesLine(ctx, n.from)) {
+          if (cm) {
             const at = first.indexOf("[!");
             const end = first.indexOf("]", at) + 1;
-            add(n.from + at, spacesAfter(ctx, n.from + end, ctx.lineAt(n.from).to));
+            calloutTokens.push({ from: n.from + at, to: spacesAfter(ctx, n.from + end, ctx.lineAt(n.from).to) });
           }
           return;
         }
+        case "Escape":
+          // `\*` shows as `*`: the backslash goes.
+          add(n.from, n.from + 1);
+          return;
+        case "HardBreak":
+          // A backslash at the end of a line; two trailing spaces show nothing anyway.
+          if (ctx.read(n.from, n.from + 1) === "\\") add(n.from, n.from + 1);
+          return;
+        case "Entity": {
+          const ch = decodeEntity(ctx.read(n.from, n.to));
+          if (ch !== null) add(n.from, n.to, { text: { value: ch, cls: "" } });
+          return;
+        }
+        case "HTMLTag":
+        case "Comment":
+          // Inline HTML (`<br>`, `<span ...>`, `<!-- -->`) in running text: the
+          // tags go and the words stay. A raw `<img>` stays, since hiding it
+          // would hide the picture.
+          if (!/^<img\b/i.test(ctx.read(n.from, n.from + 4))) add(n.from, n.to);
+          return;
         default:
           return;
       }
@@ -235,6 +309,26 @@ function collect(tree: Tree, ctx: Ctx, from: number, to: number): HideRange[] {
   // put there here. Anything the tree walk found inside one of these is dropped.
   const claimed: { from: number; to: number }[] = [];
 
+  for (const t of calloutTokens) {
+    claimed.push(t);
+    add(t.from, t.to, undefined, true);
+  }
+
+  // CriticMarkup: the delimiters go, and the span shows by its styling
+  // (`cm-criticmarkup.ts`). A comment becomes a marker where its words are in
+  // the comments panel, and keeps its words where they are the only copy.
+  for (const s of ctx.critic) {
+    if (s.to < from || s.from > to || inCode(s.from)) continue;
+    if (s.type === "comment" && ctx.notes) {
+      claimed.push({ from: s.from, to: s.to });
+      add(s.from, s.to, { note: true });
+      continue;
+    }
+    add(s.from, s.contentFrom);
+    if (s.sep) add(s.sep.from, s.sep.to);
+    add(s.contentTo, s.to);
+  }
+
   // Obsidian's embed, `![[picture.png]]` or `![[picture.png|alt]]`, which the
   // markdown parser does not know: only an image target becomes a picture, so
   // `![[a note]]` stays a wikilink.
@@ -243,13 +337,12 @@ function collect(tree: Tree, ctx: Ctx, from: number, to: number): HideRange[] {
     if (!/\.(png|jpe?g|gif|webp|svg|avif)$/i.test(m[1].trim())) continue;
     if (inCode(start)) continue;
     claimed.push({ from: start, to: start + m[0].length });
-    if (selTouchesLine(ctx, start)) continue;
     add(start, start + m[0].length, { image: { alt: m[2] ?? "", src: m[1].trim() } });
   }
 
   // The Garden's own callout block: a `--{.tip}` line, content, then a `--`.
-  // The markers dim and the block between them takes the callout's colour.
-  const markerLines = new Set<number>();
+  // The marker lines are hidden by `liveBlocks`; the lines between take the
+  // callout's colour.
   let dashType: string | null = null;
   for (let p = from; p <= to; ) {
     const line = ctx.lineAt(p);
@@ -258,11 +351,7 @@ function collect(tree: Tree, ctx: Ctx, from: number, to: number): HideRange[] {
     if (open) {
       const head = open[1].split("-")[0].toLowerCase();
       dashType = CALLOUT_ALIAS[head] ?? head;
-      add(line.from, line.to, { fade: true });
-      markerLines.add(line.from);
     } else if (dashType && text.trim() === "--") {
-      add(line.from, line.to, { fade: true });
-      markerLines.add(line.from);
       dashType = null;
     } else if (dashType) {
       add(line.from, line.from, { line: `cm-lp-callout cm-lp-callout-${dashType}` });
@@ -278,7 +367,6 @@ function collect(tree: Tree, ctx: Ctx, from: number, to: number): HideRange[] {
     const start = from + (m.index ?? 0);
     if (m[1] || inCode(start)) continue;
     claimed.push({ from: start, to: start + m[0].length });
-    if (selTouchesLine(ctx, start)) continue;
     const end = start + m[0].length;
     // With an alias, everything up to it goes (`[[target|`); without one, the
     // target itself is what a reader reads, so only the brackets go.
@@ -299,16 +387,22 @@ function collect(tree: Tree, ctx: Ctx, from: number, to: number): HideRange[] {
   }
 
   // Obsidian's highlight, `==like this==`, which the markdown parser does not
-  // know. CriticMarkup's own highlight is `{==...==}`, and everything inside a
-  // CriticMarkup span is dropped below, so the two never collide.
+  // know. CriticMarkup's own highlight is `{==...==}`, which the pattern skips.
   for (const m of slice.matchAll(/(?<!\{)==(?!\s)([^\n=]+?)(?<!\s)==(?!\})/g)) {
     const start = from + (m.index ?? 0);
     if (inCode(start)) continue;
     const end = start + m[0].length;
-    if (selTouchesSpan(ctx, start, end)) continue;
     add(start, start + 2);
     add(start + 2, end - 2, { mark: "cm-lp-mark" });
     add(end - 2, end);
+  }
+
+  // An icon shortcode, `:rocket:`, shows as the icon the render draws. Only a
+  // known name counts, so `12:30` and the `:::` fences are left alone.
+  for (const m of slice.matchAll(/:([a-z][a-z0-9-]*):/g)) {
+    const start = from + (m.index ?? 0);
+    if (!hasIcon(m[1]) || inCode(start)) continue;
+    add(start, start + m[0].length, { icon: m[1] });
   }
 
   // Citations show as the reference they stand for, the same inline APA the
@@ -321,21 +415,17 @@ function collect(tree: Tree, ctx: Ctx, from: number, to: number): HideRange[] {
     for (const c of citationSpans(slice, ctx.bib, from)) {
       if (inCode(c.from)) continue;
       claimed.push({ from: c.from, to: c.to });
-      if (selTouchesSpan(ctx, c.from, c.to)) continue;
       add(c.from, c.to, { text: { value: c.text, cls: "cm-lp-cite" } });
     }
   }
 
-  // Pandoc attributes (`{.rounded}`, `{#id}`, `{width=4cm}`) are dimmed, not
-  // hidden: they are authoring detail rather than prose, but you still need to
-  // see and edit them. A CriticMarkup span opens `{+`, `{-`, `{~`, `{>`, `{=`,
-  // none of which start an attribute, so the two never collide.
+  // Pandoc attributes (`{.rounded}`, `{#id}`, `{width=4cm}`) are authoring
+  // detail, so they go too; Split shows them. A CriticMarkup span opens `{+`,
+  // `{-`, `{~`, `{>`, `{=`, none of which start an attribute.
   for (const m of slice.matchAll(/\{[.#][^{}\n]*\}|\{[a-z-]+=[^{}\n]*\}/g)) {
     const start = from + (m.index ?? 0);
-    // A `--{.tip}` marker line is faded whole, above; fading its class a second
-    // time would stack two decorations on the same characters.
-    if (inCode(start) || markerLines.has(ctx.lineAt(start).from)) continue;
-    add(start, start + m[0].length, { fade: true });
+    if (inCode(start)) continue;
+    add(start, start + m[0].length);
   }
 
   // Drop what the tree walk found inside a claimed construct, then order the
@@ -346,25 +436,23 @@ function collect(tree: Tree, ctx: Ctx, from: number, to: number): HideRange[] {
     ...out.slice(treeCount),
   ];
   ordered.sort((a, b) => a.from - b.from || a.to - b.to);
-  // Drop anything covered by a CriticMarkup span (there the delimiters are the
-  // content under review), then merge touching ranges. A link hides as `]`,
-  // `(`, the URL and `)`, four ranges in a row: left separate, the caret can sit
-  // at a boundary BETWEEN two of them, which is invisible and puts typed text
-  // inside the URL. One range per contiguous run is one atom, so End lands after
-  // it and typing appends where it looks like it will.
-  const critic = criticSpans(ctx.read(from, to), from);
+  // Merge touching hidden ranges. A link hides as `]`, `(`, the URL and `)`,
+  // four ranges in a row: left separate, the caret can sit at a boundary
+  // BETWEEN two of them, which is invisible and puts typed text inside the URL.
+  // One range per contiguous run is one atom, so End lands after it and typing
+  // appends where it looks like it will. A line's prefix merges only with
+  // another prefix, so Backspace can remove the prefix and nothing after it.
   const kept: HideRange[] = [];
   let prevHide: HideRange | null = null;
   let hiddenTo = -1;
   for (const r of ordered) {
-    if (critic.some((s) => r.from < s.to && r.to > s.from)) continue;
-    // A line style and a fade hide nothing, so they neither merge with a hide
-    // nor conflict with one.
-    if (r.show && ("line" in r.show || "fade" in r.show)) {
+    // A line style or a marked span hides nothing, so it neither merges with a
+    // hide nor conflicts with one.
+    if (r.show && ("line" in r.show || "mark" in r.show)) {
       kept.push({ ...r });
       continue;
     }
-    if (prevHide && !prevHide.show && !r.show && r.from <= prevHide.to) {
+    if (prevHide && !prevHide.show && !r.show && r.from <= prevHide.to && !!prevHide.prefix === !!r.prefix) {
       prevHide.to = Math.max(prevHide.to, r.to);
       hiddenTo = prevHide.to;
       continue;
@@ -378,540 +466,38 @@ function collect(tree: Tree, ctx: Ctx, from: number, to: number): HideRange[] {
   return kept;
 }
 
-/**
- * The hide decision as a pure function: parse `text` and return the mark ranges
- * hidden given these selection ranges. Same logic the plugin runs.
- */
-export function hideRanges(
-  text: string,
-  sel: readonly { from: number; to: number }[] = [],
-  bib: BibLibrary | null = null,
-): HideRange[] {
-  const tree = markdownLanguage.parser.parse(text);
+function textCtx(text: string, notes: boolean, bib: BibLibrary | null): Ctx {
   const lineStarts = [0];
   for (let i = 0; i < text.length; i++) if (text[i] === "\n") lineStarts.push(i + 1);
-  const ctx: Ctx = {
+  return {
     read: (a, b) => text.slice(a, b),
     lineAt: (pos) => {
       let lo = 0;
-      for (let i = 0; i < lineStarts.length; i++) if (lineStarts[i] <= pos) lo = i;
+      let hi = lineStarts.length - 1;
+      while (lo < hi) {
+        const mid = (lo + hi + 1) >> 1;
+        if (lineStarts[mid] <= pos) lo = mid;
+        else hi = mid - 1;
+      }
       const start = lineStarts[lo];
       const nl = text.indexOf("\n", start);
       return { from: start, to: nl === -1 ? text.length : nl };
     },
-    sel,
+    critic: criticSpans(text),
+    notes,
     bib,
   };
-  return collect(tree, ctx, 0, text.length);
-}
-
-const hidden = Decoration.replace({});
-
-/** A list's real bullet, standing in for its `-`. */
-class BulletWidget extends WidgetType {
-  eq() {
-    return true;
-  }
-  toDOM() {
-    const span = document.createElement("span");
-    span.className = "cm-lp-bullet";
-    span.textContent = "•";
-    return span;
-  }
-}
-const bullet = Decoration.replace({ widget: new BulletWidget() });
-
-/** The picture itself, in place of `![alt](src)`. The src is resolved by the
- *  caller (the document's own asset proxy), because this module knows nothing
- *  about Drive or the local sidecar. */
-class ImageWidget extends WidgetType {
-  constructor(
-    readonly src: string,
-    readonly alt: string,
-  ) {
-    super();
-  }
-  eq(other: ImageWidget) {
-    return other.src === this.src && other.alt === this.alt;
-  }
-  toDOM() {
-    // The root is a wrapper so a broken image can be swapped INSIDE it.
-    // CodeMirror ignores mutations within a widget's own DOM, but replacing the
-    // root itself changes the line around it, which it reads back as typed text:
-    // the fallback below was being saved into the file in place of the image.
-    const wrap = document.createElement("span");
-    wrap.className = "cm-lp-imgwrap";
-    const img = document.createElement("img");
-    img.className = "cm-lp-img";
-    img.src = this.src;
-    img.alt = this.alt;
-    // A broken src must not leave a blank gap with nothing to click: fall back
-    // to the alt text and the path.
-    img.addEventListener("error", () => {
-      img.replaceWith(Object.assign(document.createElement("span"), {
-        className: "cm-lp-img-missing",
-        textContent: `[image not found: ${this.src}]`,
-      }));
-    });
-    wrap.appendChild(img);
-    return wrap;
-  }
-  get estimatedHeight() {
-    return 120;
-  }
-}
-
-/** A task's checkbox, in place of its `- [x]`. Not interactive: CSS lets the
- *  click through to the line, which brings the source back, as everywhere else
- *  in this layer. */
-class TaskWidget extends WidgetType {
-  constructor(readonly done: boolean) {
-    super();
-  }
-  eq(other: TaskWidget) {
-    return other.done === this.done;
-  }
-  toDOM() {
-    const box = document.createElement("input");
-    box.type = "checkbox";
-    box.className = "cm-lp-task";
-    box.checked = this.done;
-    box.tabIndex = -1;
-    return box;
-  }
-}
-const taskOpen = Decoration.replace({ widget: new TaskWidget(false) });
-const taskDone = Decoration.replace({ widget: new TaskWidget(true) });
-
-const imageLine = Decoration.line({ class: "cm-lp-imgline" });
-const faded = Decoration.mark({ class: "cm-lp-attr" });
-/** Line decorations are per class string, and there are a handful of them, so
- *  cache rather than allocate one per line per rebuild. */
-const lineDecos = new Map<string, Decoration>();
-function lineDeco(cls: string): Decoration {
-  let d = lineDecos.get(cls);
-  if (!d) {
-    d = Decoration.line({ class: cls });
-    lineDecos.set(cls, d);
-  }
-  return d;
-}
-
-/** Plain text standing in for its markup: a citation shown as the reference. */
-class TextWidget extends WidgetType {
-  constructor(
-    readonly value: string,
-    readonly cls: string,
-  ) {
-    super();
-  }
-  eq(other: TextWidget) {
-    return other.value === this.value && other.cls === this.cls;
-  }
-  toDOM() {
-    const span = document.createElement("span");
-    span.className = this.cls;
-    span.textContent = this.value;
-    return span;
-  }
-}
-
-const marks = new Map<string, Decoration>();
-function markDeco(cls: string): Decoration {
-  let d = marks.get(cls);
-  if (!d) {
-    d = Decoration.mark({ class: cls });
-    marks.set(cls, d);
-  }
-  return d;
-}
-
-function decorationFor(r: HideRange, resolveSrc: (src: string) => string): Decoration {
-  if (r.show && "bullet" in r.show) return bullet;
-  if (r.show && "fade" in r.show) return faded;
-  if (r.show && "line" in r.show) return lineDeco(r.show.line);
-  if (r.show && "task" in r.show) return r.show.task ? taskDone : taskOpen;
-  if (r.show && "mark" in r.show) return markDeco(r.show.mark);
-  if (r.show && "text" in r.show) {
-    return Decoration.replace({ widget: new TextWidget(r.show.text.value, r.show.text.cls) });
-  }
-  if (r.show && "image" in r.show) {
-    return Decoration.replace({ widget: new ImageWidget(resolveSrc(r.show.image.src), r.show.image.alt) });
-  }
-  return hidden;
-}
-
-/** Only what actually hides text is atomic: the caret must step over a hidden
- *  `##`, but a faded attribute, a styled line or a marked span is ordinary text
- *  to move through. */
-function isHiding(r: HideRange): boolean {
-  return !r.show || "bullet" in r.show || "image" in r.show || "text" in r.show || "task" in r.show;
-}
-
-interface Built {
-  /** Everything painted. */
-  decorations: DecorationSet;
-  /** Only the ranges that hide text, which is what the caret must skip. */
-  atomic: DecorationSet;
-}
-
-function build(view: EditorView, resolveSrc: (src: string) => string, bib: BibLibrary | null): Built {
-  const state = view.state;
-  const ctx: Ctx = {
-    read: (a, b) => state.doc.sliceString(a, b),
-    lineAt: (pos) => {
-      const l = state.doc.lineAt(pos);
-      return { from: l.from, to: l.to };
-    },
-    sel: state.selection.ranges.map((r) => ({ from: r.from, to: r.to })),
-    bib,
-  };
-  const tree = syntaxTree(state);
-  const builder = new RangeSetBuilder<Decoration>();
-  const atomics = new RangeSetBuilder<Decoration>();
-  for (const { from, to } of view.visibleRanges) {
-    // Whole lines, so a mark starting just above the viewport is still matched.
-    const start = state.doc.lineAt(from).from;
-    const end = state.doc.lineAt(to).to;
-    for (const r of collect(tree, ctx, start, end)) {
-      // A line holding nothing but a picture drops the text leading, which would
-      // otherwise leave a line's worth of blank space above and below it.
-      if (r.show && "image" in r.show) {
-        const line = state.doc.lineAt(r.from);
-        if (line.text.trim() === state.doc.sliceString(r.from, r.to).trim()) {
-          builder.add(line.from, line.from, imageLine);
-        }
-      }
-      const deco = decorationFor(r, resolveSrc);
-      builder.add(r.from, r.to, deco);
-      if (isHiding(r)) atomics.add(r.from, r.to, deco);
-    }
-  }
-  return { decorations: builder.finish(), atomic: atomics.finish() };
 }
 
 /**
- * The extension. Unlike the other decoration plugins here it also rebuilds on
- * `selectionSet`, because the selection is what reveals a mark; that is one pass
- * over the visible range per cursor move. `atomicRanges` keeps the caret out of
- * the hidden text, so arrow keys step over a hidden `##` instead of stalling
- * inside it.
- *
- * It rebuilds on a new syntax tree as well, and that one is not optional. The
- * markdown parser does not parse the document when the state is made: it parses
- * the first 3,000 characters and hands the rest to a background worker, which
- * catches up over idle callbacks and announces each chunk as a transaction that
- * changes neither the document nor the selection nor the viewport. Rebuilding
- * only on those three therefore froze the decorations at whatever the tree
- * covered at mount, so on any real document the marks were hidden down to about
- * the first screen and every `##` and `**` below it stayed visible until a
- * keystroke or a click happened to trigger a rebuild. A large adopted change
- * does the same thing mid-session, which is why it looked intermittent.
+ * The hide decision as a pure function: parse `text` and return what Live view
+ * hides. Same logic the plugin runs. `inlineComments` keeps a comment's words
+ * (the local editor, where the text is the comment's only copy).
  */
-const livePlugin = (resolveSrc: (src: string) => string) =>
-  ViewPlugin.fromClass(
-    class {
-      built: Built;
-      tree: Tree;
-      constructor(view: EditorView) {
-        this.built = build(view, resolveSrc, bibOf(view.state));
-        this.tree = syntaxTree(view.state);
-      }
-      update(u: ViewUpdate) {
-        const tree = syntaxTree(u.state);
-        const bib = bibOf(u.state);
-        if (u.docChanged || u.viewportChanged || u.selectionSet || tree !== this.tree || bib !== bibOf(u.startState)) {
-          this.built = build(u.view, resolveSrc, bib);
-          this.tree = tree;
-        }
-      }
-    },
-    {
-      decorations: (v) => v.built.decorations,
-      provide: (plugin) =>
-        EditorView.atomicRanges.of((view) => view.plugin(plugin)?.built.atomic ?? Decoration.none),
-    },
-  );
-
-/**
- * Inline typography, which only live preview turns on: with the `**` hidden,
- * something has to carry the emphasis. The source View has no syntax
- * highlighting at all and keeps it that way, which is why this rides in the same
- * compartment rather than in the editor's base extensions. Heading sizes stay in
- * CSS, on the `.cm-h1`-`.cm-h6` line classes `markdownLineStyle` already emits.
- */
-const liveHighlight = HighlightStyle.define([
-  { tag: tags.strong, fontWeight: "700" },
-  { tag: tags.emphasis, fontStyle: "italic" },
-  { tag: tags.strikethrough, textDecoration: "line-through" },
-  { tag: tags.monospace, fontFamily: "var(--font-mono)", fontSize: "0.9em" },
-  { tag: tags.link, color: "var(--color-coral)" },
-  { tag: tags.url, color: "var(--color-muted)" },
-]);
-
-/**
- * The block constructs: a table shown as a real table, a mermaid fence shown
- * as the diagram, and, for a deck, each slide shown as the slide. All of them
- * replace several lines at once, and a decoration that changes the vertical
- * layout cannot come from a ViewPlugin (plugins are computed after the layout
- * they would change), so these live in a state field over the whole document
- * rather than the visible range.
- *
- * Putting the cursor anywhere in the block drops the decoration, which is the
- * whole editing story: the table becomes its own source, you edit the pipes, you
- * move away and it is a table again. Clicking the rendered block does the same,
- * because a widget swallows the click that would otherwise place the cursor. A
- * slide follows the same rule at two grains: a slide the cursor is outside is
- * one card, and the slide it is in shows as source with each of its parts (a
- * fenced div, a raw HTML or SVG block) still rendered until the cursor touches
- * that part (`slideParts`). Editing, commenting and suggesting therefore all
- * happen on the real markdown; Split and Present run the full deck grammar
- * through reveal.js, which these widgets' plain HTML render does not.
- */
-class BlockWidget extends WidgetType {
-  constructor(
-    readonly source: string,
-    readonly kind: "table" | "mermaid",
-    readonly from: number,
-  ) {
-    super();
-  }
-  eq(other: BlockWidget) {
-    return other.source === this.source && other.kind === this.kind;
-  }
-  toDOM(view: EditorView) {
-    const wrap = document.createElement("div");
-    wrap.className = `cm-lp-block cm-lp-${this.kind}`;
-    if (this.kind === "table") {
-      wrap.innerHTML = DOMPurify.sanitize(marked.parse(this.source, { async: false }) as string);
-    } else {
-      const pre = document.createElement("pre");
-      const code = document.createElement("code");
-      code.className = "language-mermaid";
-      code.textContent = this.source;
-      pre.appendChild(code);
-      wrap.appendChild(pre);
-      void runMermaid(wrap);
-    }
-    // Click to edit: put the cursor where the click was, which reveals the source
-    // in the same update. The position is read from the DOM at click time, since
-    // `eq` reuses this widget after edits above it have moved `this.from`, and
-    // there is no scroll: the source occupies the same place the table did.
-    wrap.addEventListener("mousedown", (e) => {
-      e.preventDefault();
-      let start: number;
-      try {
-        start = view.posAtDOM(wrap);
-      } catch {
-        start = this.from;
-      }
-      const pos = this.kind === "table" ? tableClickPos(view, start, e.target) : start;
-      view.dispatch({ selection: { anchor: pos }, scrollIntoView: false });
-      view.focus();
-    });
-    return wrap;
-  }
-  get estimatedHeight() {
-    return this.kind === "mermaid" ? 220 : 40 + 28 * this.source.split("\n").length;
-  }
-  // The widget handles its own mousedown. Letting CodeMirror run its mouse
-  // selection too placed the cursor from coordinates measured against the layout
-  // the click had just replaced, which usually meant the top of the document.
-  ignoreEvent(e: Event) {
-    return e.type === "mousedown";
-  }
+export function hideRanges(text: string, opts: { bib?: BibLibrary | null; inlineComments?: boolean } = {}): HideRange[] {
+  const tree = markdownLanguage.parser.parse(text);
+  return collect(tree, textCtx(text, !opts.inlineComments, opts.bib ?? null), 0, text.length);
 }
-
-/**
- * A whole slide, or one part of the slide being edited, rendered the house
- * grammar as global CSS the way the library gallery and the presenter rail
- * already render one (no reveal iframe needed): a `.preview` box in place of
- * the source, via `slideLiveHtml`, the variant of that render carrying
- * `data-pos` anchors (for `slideClickPos` below) and CriticMarkup rendered
- * rather than left as literal braces. A slide is framed as a card; a part
- * (`slideParts`) takes the slide's fill and ink without the frame. Cursor or
- * click into either and it drops back to plain markdown, the same
- * reveal-on-touch rule as a table or a mermaid fence.
- */
-class SlideWidget extends WidgetType {
-  constructor(
-    readonly source: string,
-    readonly from: number,
-    readonly bib: BibLibrary | null,
-    readonly part = false,
-  ) {
-    super();
-  }
-  eq(other: SlideWidget) {
-    return other.source === this.source && other.bib === this.bib && other.part === this.part;
-  }
-  toDOM(view: EditorView) {
-    const wrap = document.createElement("div");
-    wrap.className = `${this.part ? "cm-lp-part" : "cm-lp-slide"} preview font-serif`;
-    wrap.innerHTML = slideLiveHtml(this.source, this.bib);
-    void runMermaid(wrap);
-    wrap.addEventListener("mousedown", (e) => {
-      e.preventDefault();
-      // The widget's start is read from the DOM at click time, as for a table:
-      // `eq` keeps this DOM, and this listener's `this.from`, after an edit
-      // above has moved the source, which a part beside the text being typed
-      // sees on every keystroke.
-      let from: number;
-      try {
-        from = view.posAtDOM(wrap);
-      } catch {
-        from = this.from;
-      }
-      const pos = slideClickPos(wrap, e.clientY, from, this.source.length);
-      view.dispatch({ selection: { anchor: pos }, scrollIntoView: false });
-      view.focus();
-    });
-    return wrap;
-  }
-  get estimatedHeight() {
-    // A rough guess only: CodeMirror re-measures the real height once the
-    // widget is in the DOM. Scaled with the source rather than a flat number,
-    // so a short slide and a dense one are not equally (mis)guessed before
-    // that first measurement lands.
-    return (this.part ? 40 : 120) + 22 * this.source.split("\n").length;
-  }
-  // As for a table/mermaid block: the widget places the cursor itself.
-  ignoreEvent(e: Event) {
-    return e.type === "mousedown";
-  }
-}
-
-/**
- * Source position for a click on a rendered slide: the `data-pos` anchor
- * (`insertPosAnchors`, the same marker the split-view scroll sync reads) whose
- * block sits at or just above the click's y, the same pixel-to-block mapping
- * `docs.$id.tsx` already uses for scroll sync, rather than the DOM position of
- * the click's own target. A click on a paragraph's own text and a click on the
- * blank padding around it are the same "click on this block" gesture to a
- * reader, but only the first has a text node under the pointer, so matching
- * against `e.target` (tried first, and reverted) resolved the second to
- * whatever ancestor container caught the event instead, typically the whole
- * slide. `posAtDOM` on the widget's root has the same failure for every click:
- * it resolves to the widget's own position (the slide's first line) regardless
- * of where inside it was clicked.
- */
-function slideClickPos(wrap: HTMLElement, clientY: number, from: number, sourceLen: number): number {
-  const anchors = wrap.querySelectorAll<HTMLElement>("br[data-pos]");
-  for (let i = anchors.length - 1; i >= 0; i--) {
-    const top = anchors[i].nextElementSibling?.getBoundingClientRect().top;
-    if (top === undefined || top > clientY) continue;
-    const pos = Number(anchors[i].getAttribute("data-pos"));
-    if (Number.isFinite(pos)) return from + Math.min(Math.max(pos, 0), sourceLen);
-  }
-  return from;
-}
-
-/** Source position of the table cell a click landed in: the row's line (the
- *  delimiter row is not rendered, so body rows sit one line further down), then
- *  the text after the cell's opening pipe. Falls back to the table's start. */
-function tableClickPos(view: EditorView, start: number, target: EventTarget | null): number {
-  const cell = target instanceof Element ? target.closest("td, th") : null;
-  const row = cell?.closest("tr");
-  const table = row?.closest("table");
-  if (!cell || !row || !table) return start;
-  const rowIndex = Array.from(table.querySelectorAll("tr")).indexOf(row);
-  const colIndex = Array.from(row.children).indexOf(cell);
-  const doc = view.state.doc;
-  const lineNo = doc.lineAt(start).number + (rowIndex === 0 ? 0 : rowIndex + 1);
-  if (rowIndex < 0 || lineNo > doc.lines) return start;
-  const line = doc.line(lineNo);
-  let col = 0;
-  let i = line.text.startsWith("|") ? 1 : line.text.search(/\S|$/);
-  while (col < colIndex) {
-    const next = line.text.indexOf("|", i);
-    if (next < 0) break;
-    i = next + 1;
-    col++;
-  }
-  while (line.text[i] === " ") i++;
-  return line.from + Math.min(i, line.length);
-}
-
-/**
- * Up and Down step into a table or diagram rather than over it. A block widget
- * is one unit to vertical motion, so the cursor jumped from the line above to the
- * line below and the source was never revealed. When a move would cross a block,
- * land on its nearest line instead, which reveals it.
- */
-function stepIntoBlock(forward: boolean) {
-  return (view: EditorView): boolean => {
-    const sel = view.state.selection;
-    if (sel.ranges.length !== 1) return false;
-    const head = sel.main.head;
-    const target = view.moveVertically(sel.main, forward).head;
-    let hit: { from: number; to: number } | null = null;
-    view.state.field(blockField).between(Math.min(head, target), Math.max(head, target), (from, to) => {
-      if (forward ? from >= head && from <= target : to <= head && to >= target) {
-        if (!hit || (forward ? from < hit.from : to > hit.to)) hit = { from, to };
-      }
-    });
-    if (!hit) return false;
-    const { from, to } = hit as { from: number; to: number };
-    const pos = forward ? from : view.state.doc.lineAt(to).from;
-    view.dispatch({ selection: { anchor: pos }, scrollIntoView: true, userEvent: "select" });
-    return true;
-  };
-}
-
-const blockKeys = Prec.high(
-  keymap.of([
-    { key: "ArrowDown", run: stepIntoBlock(true) },
-    { key: "ArrowUp", run: stepIntoBlock(false) },
-  ]),
-);
-
-/** Line-span of every table and mermaid fence the selection is not inside. */
-function blockRanges(state: EditorState): { from: number; to: number; widget: BlockWidget }[] {
-  const out: { from: number; to: number; widget: BlockWidget }[] = [];
-  const sel = state.selection.ranges;
-  const add = (from: number, to: number, kind: "table" | "mermaid", source: string) => {
-    if (sel.some((r) => r.from <= to && r.to >= from)) return;
-    out.push({ from, to, widget: new BlockWidget(source, kind, from) });
-  };
-  syntaxTree(state).iterate({
-    enter: (n) => {
-      if (n.name === "Table") {
-        const from = state.doc.lineAt(n.from).from;
-        const to = state.doc.lineAt(n.to).to;
-        add(from, to, "table", state.doc.sliceString(from, to));
-      } else if (n.name === "FencedCode") {
-        const from = state.doc.lineAt(n.from).from;
-        const to = state.doc.lineAt(n.to).to;
-        const lines = state.doc.sliceString(from, to).split("\n");
-        const body = lines.slice(1, lines[lines.length - 1].trim().startsWith("```") ? -1 : undefined);
-        const info = lines[0].replace(/^\s*`{3,}\s*/, "").trim();
-        const src = body.join("\n");
-        if (/^\{?mermaid\}?$/i.test(info) || MERMAID_START.test(src)) add(from, to, "mermaid", src);
-      }
-    },
-  });
-  return out;
-}
-
-const blockField = StateField.define<DecorationSet>({
-  create: (state) => buildBlocks(state),
-  update(value, tr) {
-    // The tree comparison is what catches the background parse finishing; see
-    // the note on livePlugin. Without it a table or a diagram below the first
-    // few thousand characters never became one. The library comparison redraws
-    // the slides when the bib lands, so their citations show as references.
-    if (
-      !tr.docChanged &&
-      tr.selection === undefined &&
-      syntaxTree(tr.startState) === syntaxTree(tr.state) &&
-      bibOf(tr.startState) === bibOf(tr.state)
-    ) {
-      return value;
-    }
-    return buildBlocks(tr.state);
-  },
-  provide: (f) => EditorView.decorations.from(f),
-});
 
 export interface SlidePart {
   from: number;
@@ -928,14 +514,13 @@ const NOT_A_PART_TAG =
   /^(?:a|abbr|b|br|cite|code|del|em|i|ins|kbd|mark|q|s|small|span|strong|sub|sup|time|u|var|style|script)$/i;
 
 /**
- * The parts of a slide the cursor is in that stay rendered: each fenced div
+ * The parts of a region that draw as blocks of their own: each fenced div
  * (`:::`) and each raw HTML block (an inline `<svg>`, say) that no selection
  * range touches, edges included, with positions `base` plus the offset in
- * `text`. A div the selection is inside is source, and its own parts are found
- * the same way, so in a two-column slide the column being edited is source and
- * the other column stays drawn. Everything else on the slide is source with the
- * line-level live preview over it: headings, paragraphs and lists, images
- * (`collect`), and tables and mermaid fences (`blockRanges`).
+ * `text`. A div the selection is inside is not a part, and its own parts are
+ * found the same way, so in a two-column region the column a selection is in
+ * is not drawn and the other column is. Live view passes no selection, so every
+ * part of a document is drawn (`liveBlocks`).
  *
  * The split follows the render. Fences pair through `divFence`, the reading
  * `convertDivs` uses, and a fence inside a code block is code. A speaker-notes
@@ -1032,65 +617,942 @@ export function slideParts(text: string, sel: readonly { from: number; to: numbe
   return out;
 }
 
-/** What a deck draws in place of its source, in full-document offsets: each
- *  slide the cursor is not touching as one card, and in each slide it is
- *  touching, the parts it is not touching (`slideParts`). Empty for anything
- *  that isn't a deck (`isSlideDeck` is the same check the rest of the app
- *  uses), so a plain document never runs this at all. */
-function slideBlocks(state: EditorState, text: string): { from: number; to: number; widget: SlideWidget }[] {
-  if (!isSlideDeck(text)) return [];
+export type LiveBlockKind = "slide" | "part" | "table" | "mermaid" | "code" | "rule" | "hide";
+
+/** A run of whole lines Live view draws (or hides) in place of its source. */
+export interface LiveBlock {
+  from: number;
+  to: number;
+  kind: LiveBlockKind;
+  source: string;
+}
+
+/**
+ * What Live view draws in place of whole lines, as pure data: for a deck, each
+ * slide as a card, and nothing else; for a document, each fenced div and raw
+ * HTML block (`slideParts`), each table, code block and diagram, each rule, and
+ * nothing at all for the lines that draw nothing (frontmatter, `<style>` and
+ * `<script>` blocks, HTML comments, the Garden's `--{.tip}` marker lines).
+ * Ordered and non-overlapping; a block inside a drawn div belongs to the div.
+ */
+export function liveBlocks(text: string, tree: Tree): { deck: boolean; blocks: LiveBlock[] } {
   const { body } = stripFrontmatter(text);
   const bodyOffset = text.length - body.length;
-  const sel = state.selection.ranges.map((r) => ({ from: r.from, to: r.to }));
-  const bib = bibOf(state);
-  const out: { from: number; to: number; widget: SlideWidget }[] = [];
-  for (const span of slideSpans(body)) {
-    if (!span.text.trim()) continue;
-    const from = bodyOffset + span.from;
-    const to = bodyOffset + span.to;
-    if (!sel.some((r) => r.from <= to && r.to >= from)) {
-      out.push({ from, to, widget: new SlideWidget(span.text, from, bib) });
-      continue;
+  const lineEndAt = (pos: number) => {
+    const nl = text.indexOf("\n", pos);
+    return nl < 0 ? text.length : nl;
+  };
+  const lineStartAt = (pos: number) => text.lastIndexOf("\n", pos - 1) + 1;
+  const found: LiveBlock[] = [];
+  const add = (from: number, to: number, kind: LiveBlockKind) => {
+    const a = lineStartAt(from);
+    const b = lineEndAt(Math.max(from, to - (to > from && text[to - 1] === "\n" ? 1 : 0)));
+    found.push({ from: a, to: b, kind, source: text.slice(a, b) });
+  };
+  // The frontmatter: its closing `---` line, without the newline after it.
+  if (bodyOffset > 0) add(0, bodyOffset, "hide");
+
+  const deck = isSlideDeck(text);
+  if (deck) {
+    const spans = slideSpans(body);
+    for (const s of spans) if (s.text.trim()) add(bodyOffset + s.from, bodyOffset + s.to, "slide");
+    // The `---` lines between slides draw nothing in a run of cards.
+    for (let p = bodyOffset; p < text.length; ) {
+      const end = lineEndAt(p);
+      if (text.slice(p, end).trim() === "---" && !found.some((b) => p >= b.from && p <= b.to)) add(p, end, "hide");
+      p = end + 1;
     }
-    for (const p of slideParts(span.text, sel, from)) {
-      out.push({ from: p.from, to: p.to, widget: new SlideWidget(p.text, p.from, bib, true) });
+  } else {
+    for (const part of slideParts(body, [], bodyOffset)) add(part.from, part.to, "part");
+    tree.iterate({
+      from: bodyOffset,
+      enter: (n) => {
+        switch (n.name) {
+          case "Table":
+            add(n.from, n.to, "table");
+            return false;
+          case "FencedCode": {
+            const lines = text.slice(n.from, n.to).split("\n");
+            const info = lines[0].replace(/^\s*(`{3,}|~{3,})\s*/, "").trim();
+            const src = lines.slice(1, /^\s*(`{3,}|~{3,})\s*$/.test(lines[lines.length - 1]) ? -1 : undefined).join("\n");
+            add(n.from, n.to, /^\{?mermaid\}?$/i.test(info) || MERMAID_START.test(src) ? "mermaid" : "code");
+            return false;
+          }
+          case "HorizontalRule":
+            add(n.from, n.to, "rule");
+            return false;
+          case "CommentBlock":
+            add(n.from, n.to, "hide");
+            return false;
+          case "HTMLBlock":
+            // Style and script draw nothing; any other HTML block is a part.
+            if (/^\s*<(style|script)\b/i.test(text.slice(n.from, n.from + 12))) add(n.from, n.to, "hide");
+            return false;
+          default:
+            return undefined;
+        }
+      },
+    });
+    // The Garden's callout markers, a `--{.tip}` line and its closing `--`.
+    let open = false;
+    for (let p = bodyOffset; p <= text.length; ) {
+      const end = lineEndAt(p);
+      const line = text.slice(p, end);
+      if (/^\s*--\{\.[A-Za-z][\w-]*\}\s*$/.test(line)) {
+        open = true;
+        add(p, end, "hide");
+      } else if (open && line.trim() === "--") {
+        open = false;
+        add(p, end, "hide");
+      }
+      if (end >= text.length) break;
+      p = end + 1;
     }
   }
-  return out;
-}
 
-function buildBlocks(state: EditorState): DecorationSet {
-  const slides = slideBlocks(state, state.doc.toString());
-  // A table or mermaid fence inside a rendered slide or part is drawn by that
-  // widget's own HTML (`slideLiveHtml` runs the same grammar), so it must not
-  // also get its own widget: two block-replace decorations from this field over
-  // the same lines are a genuine conflict, not just redundant. The parser and
-  // `slideParts` can disagree on where a block ends (a table row runs on into a
-  // `:::` line, say), so any overlap at all counts.
-  const blocks = blockRanges(state).filter((b) => !slides.some((s) => b.from <= s.to && b.to >= s.from));
-  const items: { from: number; to: number; widget: WidgetType }[] = [...slides, ...blocks];
-  items.sort((a, b) => a.from - b.from);
-  const builder = new RangeSetBuilder<Decoration>();
+  // Earliest first, the larger of two at the same line first, so a div owns
+  // what is inside it; anything overlapping a block already taken is dropped.
+  found.sort((a, b) => a.from - b.from || b.to - a.to);
+  const blocks: LiveBlock[] = [];
   let lastTo = -1;
-  for (const it of items) {
-    // Kept total whatever the inputs: an overlapping range would make the
-    // builder throw, and a throwing state field takes the editor with it.
-    if (it.from <= lastTo) continue;
-    builder.add(it.from, it.to, Decoration.replace({ widget: it.widget, block: true }));
-    lastTo = it.to;
+  for (const b of found) {
+    if (b.from <= lastTo) continue;
+    blocks.push(b);
+    lastTo = b.to;
   }
-  return builder.finish();
+  return { deck, blocks };
 }
 
-/** The live preview extension. `resolveSrc` turns an image's markdown src into a
- *  loadable URL (the document's asset proxy); without one, images stay literal
- *  markup rather than pointing at a path the browser cannot fetch. Citations
- *  show as references from the editor's `bibField` (cm-citations.ts), which the
- *  editor must include outside this extension's compartment, so switching
- *  views does not drop the library. */
-export const livePreview = (opts: { resolveSrc?: (src: string) => string } = {}) => [
-  livePlugin(opts.resolveSrc ?? ((s) => s)),
-  blockField,
-  blockKeys,
-  syntaxHighlighting(liveHighlight),
-];
+/** Where a click on a drawn block, or on a picture, goes: Split, with the
+ *  editor's cursor at `pos`. Each editor provides it; without one the cursor is
+ *  put there and Live view stays. */
+const openSourceFacet = Facet.define<(pos: number) => void, ((pos: number) => void) | null>({
+  combine: (v) => v[0] ?? null,
+});
+
+/** Marks a selection Live view placed itself, which the caret rules leave be. */
+const placed = Annotation.define<boolean>();
+
+function openAt(view: EditorView, pos: number) {
+  const open = view.state.facet(openSourceFacet);
+  if (open) open(pos);
+  else view.dispatch({ selection: { anchor: pos }, scrollIntoView: false, annotations: placed.of(true) });
+}
+
+/** The widget's own start in the document, read from the DOM at event time:
+ *  `eq` keeps a widget's DOM, and its listener's captured position, after an
+ *  edit above it has moved the source. */
+function widgetPos(view: EditorView, dom: HTMLElement, fallback: number): number {
+  try {
+    return view.posAtDOM(dom);
+  } catch {
+    return fallback;
+  }
+}
+
+const hidden = Decoration.replace({});
+
+/** A list's real bullet, standing in for its `- `. */
+class BulletWidget extends WidgetType {
+  eq() {
+    return true;
+  }
+  toDOM() {
+    const span = document.createElement("span");
+    span.className = "cm-lp-bullet";
+    span.textContent = "•";
+    return span;
+  }
+}
+const bullet = Decoration.replace({ widget: new BulletWidget() });
+
+/** The picture itself, in place of `![alt](src)`. The src is resolved by the
+ *  caller (the document's own asset proxy), because this module knows nothing
+ *  about Drive or the local sidecar. A click opens Split at the picture. */
+class ImageWidget extends WidgetType {
+  constructor(
+    readonly src: string,
+    readonly alt: string,
+    readonly from: number,
+  ) {
+    super();
+  }
+  eq(other: ImageWidget) {
+    return other.src === this.src && other.alt === this.alt;
+  }
+  toDOM(view: EditorView) {
+    // The root is a wrapper so a broken image can be swapped INSIDE it.
+    // CodeMirror ignores mutations within a widget's own DOM, but replacing the
+    // root itself changes the line around it, which it reads back as typed text:
+    // the fallback below was being saved into the file in place of the image.
+    const wrap = document.createElement("span");
+    wrap.className = "cm-lp-imgwrap";
+    const img = document.createElement("img");
+    img.className = "cm-lp-img";
+    img.src = this.src;
+    img.alt = this.alt;
+    // A broken src must not leave a blank gap with nothing to click: fall back
+    // to the alt text and the path.
+    img.addEventListener("error", () => {
+      img.replaceWith(
+        Object.assign(document.createElement("span"), {
+          className: "cm-lp-img-missing",
+          textContent: `[image not found: ${this.src}]`,
+        }),
+      );
+    });
+    wrap.appendChild(img);
+    wrap.addEventListener("mousedown", (e) => {
+      e.preventDefault();
+      openAt(view, widgetPos(view, wrap, this.from));
+    });
+    return wrap;
+  }
+  get estimatedHeight() {
+    return 120;
+  }
+  ignoreEvent(e: Event) {
+    return e.type === "mousedown";
+  }
+}
+
+/** A task's checkbox, in place of its `- [x] `. Not interactive: CSS lets the
+ *  click through to the line. */
+class TaskWidget extends WidgetType {
+  constructor(readonly done: boolean) {
+    super();
+  }
+  eq(other: TaskWidget) {
+    return other.done === this.done;
+  }
+  toDOM() {
+    const box = document.createElement("input");
+    box.type = "checkbox";
+    box.className = "cm-lp-task";
+    box.checked = this.done;
+    box.tabIndex = -1;
+    return box;
+  }
+}
+const taskOpen = Decoration.replace({ widget: new TaskWidget(false) });
+const taskDone = Decoration.replace({ widget: new TaskWidget(true) });
+
+/** A comment, as a marker: its words are in the comments panel. A click puts
+ *  the cursor on it, which is what selects its card there. */
+class NoteWidget extends WidgetType {
+  eq() {
+    return true;
+  }
+  toDOM(view: EditorView) {
+    const span = document.createElement("span");
+    span.className = "cm-lp-note";
+    span.title = "Comment";
+    span.addEventListener("mousedown", (e) => {
+      e.preventDefault();
+      view.dispatch({ selection: { anchor: widgetPos(view, span, 0) }, annotations: placed.of(true) });
+      view.focus();
+    });
+    return span;
+  }
+  ignoreEvent(e: Event) {
+    return e.type === "mousedown";
+  }
+}
+const note = Decoration.replace({ widget: new NoteWidget() });
+
+/** An icon shortcode drawn as the icon (our own SVG, from `icons.ts`). */
+class IconWidget extends WidgetType {
+  constructor(readonly name: string) {
+    super();
+  }
+  eq(other: IconWidget) {
+    return other.name === this.name;
+  }
+  toDOM() {
+    const span = document.createElement("span");
+    span.className = "cm-lp-icon";
+    span.innerHTML = renderIcon(this.name);
+    return span;
+  }
+}
+
+const imageLine = Decoration.line({ class: "cm-lp-imgline" });
+/** Line decorations are per class string, and there are a handful of them, so
+ *  cache rather than allocate one per line per rebuild. */
+const lineDecos = new Map<string, Decoration>();
+function lineDeco(cls: string): Decoration {
+  let d = lineDecos.get(cls);
+  if (!d) {
+    d = Decoration.line({ class: cls });
+    lineDecos.set(cls, d);
+  }
+  return d;
+}
+
+/** Plain text standing in for its markup: a citation shown as the reference,
+ *  an entity as its character. */
+class TextWidget extends WidgetType {
+  constructor(
+    readonly value: string,
+    readonly cls: string,
+  ) {
+    super();
+  }
+  eq(other: TextWidget) {
+    return other.value === this.value && other.cls === this.cls;
+  }
+  toDOM() {
+    const span = document.createElement("span");
+    if (this.cls) span.className = this.cls;
+    span.textContent = this.value;
+    return span;
+  }
+}
+
+const marks = new Map<string, Decoration>();
+function markDeco(cls: string): Decoration {
+  let d = marks.get(cls);
+  if (!d) {
+    d = Decoration.mark({ class: cls });
+    marks.set(cls, d);
+  }
+  return d;
+}
+
+function decorationFor(r: HideRange, resolveSrc: (src: string) => string): Decoration {
+  const s = r.show;
+  if (!s) return hidden;
+  if ("bullet" in s) return bullet;
+  if ("line" in s) return lineDeco(s.line);
+  if ("task" in s) return s.task ? taskDone : taskOpen;
+  if ("mark" in s) return markDeco(s.mark);
+  if ("note" in s) return note;
+  if ("icon" in s) return Decoration.replace({ widget: new IconWidget(s.icon) });
+  if ("text" in s) return Decoration.replace({ widget: new TextWidget(s.text.value, s.text.cls) });
+  return Decoration.replace({ widget: new ImageWidget(resolveSrc(s.image.src), s.image.alt, r.from) });
+}
+
+/** Only what actually hides text is atomic: the caret must step over a hidden
+ *  `##`, but a styled line or a marked span is ordinary text to move through. */
+function isHiding(r: HideRange): boolean {
+  return !r.show || !("line" in r.show || "mark" in r.show);
+}
+
+/** The document's CriticMarkup spans, scanned once per document version. */
+const criticCache = new WeakMap<Text, CriticSpan[]>();
+function docCritic(doc: Text): CriticSpan[] {
+  let spans = criticCache.get(doc);
+  if (!spans) {
+    spans = criticSpans(doc.toString());
+    criticCache.set(doc, spans);
+  }
+  return spans;
+}
+
+const notesFacet = Facet.define<boolean, boolean>({ combine: (v) => v[0] ?? true });
+
+function stateCtx(state: EditorState): Ctx {
+  return {
+    read: (a, b) => state.doc.sliceString(a, b),
+    lineAt: (pos) => {
+      const l = state.doc.lineAt(pos);
+      return { from: l.from, to: l.to };
+    },
+    critic: docCritic(state.doc),
+    notes: state.facet(notesFacet),
+    bib: bibOf(state),
+  };
+}
+
+interface Built {
+  /** Everything painted. */
+  decorations: DecorationSet;
+  /** Only the ranges that hide text, which is what the caret must skip. */
+  atomic: DecorationSet;
+  /** The ranges hidden with nothing in their place, and every line prefix (a
+   *  bullet included), which a caret crosses in one key press rather than
+   *  stalling at their far edge. */
+  hiddenRanges: { from: number; to: number }[];
+}
+
+function build(view: EditorView, resolveSrc: (src: string) => string): Built {
+  const state = view.state;
+  const ctx = stateCtx(state);
+  const tree = syntaxTree(state);
+  const builder = new RangeSetBuilder<Decoration>();
+  const atomics = new RangeSetBuilder<Decoration>();
+  const hiddenRanges: { from: number; to: number }[] = [];
+  // Whole lines, so a mark starting just above the viewport is still matched.
+  // The visible ranges stop at each drawn block, so two of them can widen to the
+  // same line (either side of a block on one line, an inline SVG): merged
+  // first, or that line's marks would be added twice and out of order.
+  const spans: { from: number; to: number }[] = [];
+  for (const { from, to } of view.visibleRanges) {
+    const start = state.doc.lineAt(from).from;
+    const end = state.doc.lineAt(to).to;
+    const last = spans[spans.length - 1];
+    if (last && start <= last.to) last.to = Math.max(last.to, end);
+    else spans.push({ from: start, to: end });
+  }
+  for (const { from: start, to: end } of spans) {
+    for (const r of collect(tree, ctx, start, end)) {
+      // Total by rule: a decoration plugin that throws is dropped by CodeMirror
+      // without a word, and every mark in the document comes back with it. A
+      // range the builders refuse is skipped, never thrown.
+      try {
+        const deco = decorationFor(r, resolveSrc);
+        // A line holding nothing but a picture drops the text leading, which
+        // would otherwise leave a line's worth of blank space above and below it.
+        if (r.show && "image" in r.show) {
+          const line = state.doc.lineAt(r.from);
+          if (line.text.trim() === state.doc.sliceString(r.from, r.to).trim()) {
+            builder.add(line.from, line.from, imageLine);
+          }
+        }
+        builder.add(r.from, r.to, deco);
+        if (isHiding(r)) atomics.add(r.from, r.to, deco);
+      } catch {
+        continue;
+      }
+      if (!r.show || r.prefix) hiddenRanges.push({ from: r.from, to: r.to });
+    }
+  }
+  return { decorations: builder.finish(), atomic: atomics.finish(), hiddenRanges };
+}
+
+/**
+ * The inline layer. It rebuilds on a new syntax tree as well as on document and
+ * viewport changes, and that one is not optional. The markdown parser does not
+ * parse the document when the state is made: it parses the first 3,000
+ * characters and hands the rest to a background worker, which catches up over
+ * idle callbacks and announces each chunk as a transaction that changes neither
+ * the document nor the selection nor the viewport. Rebuilding only on those
+ * froze the decorations at whatever the tree covered at mount, so on any real
+ * document the marks were hidden down to about the first screen and every `##`
+ * and `**` below it stayed visible until a keystroke happened to trigger a
+ * rebuild. `atomicRanges` keeps the caret out of the hidden text.
+ */
+const livePlugin = (resolveSrc: (src: string) => string) =>
+  ViewPlugin.fromClass(
+    class {
+      built: Built;
+      tree: Tree;
+      constructor(view: EditorView) {
+        this.built = build(view, resolveSrc);
+        this.tree = syntaxTree(view.state);
+      }
+      update(u: ViewUpdate) {
+        const tree = syntaxTree(u.state);
+        if (u.docChanged || u.viewportChanged || tree !== this.tree || bibOf(u.state) !== bibOf(u.startState)) {
+          this.built = build(u.view, resolveSrc);
+          this.tree = tree;
+        }
+      }
+    },
+    {
+      decorations: (v) => v.built.decorations,
+      provide: (plugin) =>
+        EditorView.atomicRanges.of((view) => view.plugin(plugin)?.built.atomic ?? Decoration.none),
+    },
+  );
+
+/**
+ * Inline typography, which only Live view turns on: with the `**` hidden,
+ * something has to carry the emphasis. The source View has no syntax
+ * highlighting at all and keeps it that way, which is why this rides in the same
+ * compartment rather than in the editor's base extensions. Heading sizes stay in
+ * CSS, on the `.cm-h1`-`.cm-h6` line classes `markdownLineStyle` already emits.
+ */
+const liveHighlight = HighlightStyle.define([
+  { tag: tags.strong, fontWeight: "700" },
+  { tag: tags.emphasis, fontStyle: "italic" },
+  { tag: tags.strikethrough, textDecoration: "line-through" },
+  { tag: tags.monospace, fontFamily: "var(--font-mono)", fontSize: "0.9em" },
+  { tag: tags.link, color: "var(--color-coral)" },
+  { tag: tags.url, color: "var(--color-muted)" },
+]);
+
+/**
+ * A drawn block: a table, a diagram, a code block or a rule. A click opens
+ * Split at the block (a table: at the cell clicked).
+ */
+class BlockWidget extends WidgetType {
+  constructor(
+    readonly source: string,
+    readonly kind: "table" | "mermaid" | "code" | "rule",
+    readonly from: number,
+    readonly bib: BibLibrary | null,
+  ) {
+    super();
+  }
+  eq(other: BlockWidget) {
+    return other.source === this.source && other.kind === this.kind && other.bib === this.bib;
+  }
+  toDOM(view: EditorView) {
+    const wrap = document.createElement("div");
+    wrap.className = `cm-lp-block cm-lp-${this.kind}`;
+    if (this.kind === "table") {
+      // The house render, so a cell's spans, icons and suggestions show as they do in Preview.
+      wrap.classList.add("preview");
+      wrap.innerHTML = slideLiveHtml(this.source, this.bib);
+    } else if (this.kind === "mermaid") {
+      const pre = document.createElement("pre");
+      const code = document.createElement("code");
+      code.className = "language-mermaid";
+      code.textContent = this.source;
+      pre.appendChild(code);
+      wrap.appendChild(pre);
+      void runMermaid(wrap);
+    } else if (this.kind === "code") {
+      const pre = document.createElement("pre");
+      const code = document.createElement("code");
+      code.textContent = this.source.split("\n").slice(1, -1).join("\n");
+      pre.appendChild(code);
+      wrap.appendChild(pre);
+    }
+    wrap.addEventListener("mousedown", (e) => {
+      e.preventDefault();
+      const start = widgetPos(view, wrap, this.from);
+      openAt(view, this.kind === "table" ? tableClickPos(view, start, e.target) : start);
+    });
+    return wrap;
+  }
+  get estimatedHeight() {
+    if (this.kind === "rule") return 24;
+    return this.kind === "mermaid" ? 220 : 40 + 24 * this.source.split("\n").length;
+  }
+  // The widget handles its own mousedown. Letting CodeMirror run its mouse
+  // selection too placed the cursor from coordinates measured against the layout
+  // the click had just replaced, which usually meant the top of the document.
+  ignoreEvent(e: Event) {
+    return e.type === "mousedown";
+  }
+}
+
+/** Lines that draw nothing: frontmatter, a `<style>` block, an HTML comment,
+ *  the `---` between two slides. */
+class HiddenWidget extends WidgetType {
+  eq() {
+    return true;
+  }
+  toDOM() {
+    const div = document.createElement("div");
+    div.className = "cm-lp-hidden";
+    return div;
+  }
+  get estimatedHeight() {
+    return 0;
+  }
+}
+const hiddenBlock = Decoration.replace({ widget: new HiddenWidget(), block: true });
+
+/**
+ * A whole slide, or a part of a document (a fenced div, a raw HTML or SVG
+ * block), rendered in the house grammar as global CSS the way the library
+ * gallery and the presenter rail already render one (no reveal iframe needed):
+ * a `.preview` box in place of the source, via `slideLiveHtml`, the variant of
+ * that render carrying `data-pos` anchors (for `slideClickPos` below) and
+ * CriticMarkup rendered rather than left as literal braces. A slide is framed
+ * as a card; a part sits in the page. A click opens Split at the block clicked.
+ */
+class SlideWidget extends WidgetType {
+  constructor(
+    readonly source: string,
+    readonly from: number,
+    readonly bib: BibLibrary | null,
+    readonly part = false,
+  ) {
+    super();
+  }
+  eq(other: SlideWidget) {
+    return other.source === this.source && other.bib === this.bib && other.part === this.part;
+  }
+  toDOM(view: EditorView) {
+    const wrap = document.createElement("div");
+    wrap.className = `${this.part ? "cm-lp-part" : "cm-lp-slide"} preview font-serif`;
+    wrap.innerHTML = slideLiveHtml(this.source, this.bib);
+    void runMermaid(wrap);
+    wrap.addEventListener("mousedown", (e) => {
+      e.preventDefault();
+      const from = widgetPos(view, wrap, this.from);
+      openAt(view, slideClickPos(wrap, e.clientY, from, this.source.length));
+    });
+    return wrap;
+  }
+  get estimatedHeight() {
+    // A rough guess only: CodeMirror re-measures the real height once the
+    // widget is in the DOM. Scaled with the source rather than a flat number,
+    // so a short slide and a dense one are not equally (mis)guessed before
+    // that first measurement lands.
+    return (this.part ? 40 : 120) + 22 * this.source.split("\n").length;
+  }
+  ignoreEvent(e: Event) {
+    return e.type === "mousedown";
+  }
+}
+
+/**
+ * Source position for a click on a rendered slide or part: the `data-pos`
+ * anchor (`insertPosAnchors`, the same marker the split-view scroll sync reads)
+ * whose block sits at or just above the click's y, the same pixel-to-block
+ * mapping `docs.$id.tsx` already uses for scroll sync, rather than the DOM
+ * position of the click's own target. A click on a paragraph's own text and a
+ * click on the blank padding around it are the same "click on this block"
+ * gesture to a reader, but only the first has a text node under the pointer, so
+ * matching against `e.target` (tried first, and reverted) resolved the second
+ * to whatever ancestor container caught the event instead, typically the whole
+ * slide. `posAtDOM` on the widget's root has the same failure for every click:
+ * it resolves to the widget's own position (the slide's first line) regardless
+ * of where inside it was clicked.
+ */
+function slideClickPos(wrap: HTMLElement, clientY: number, from: number, sourceLen: number): number {
+  const anchors = wrap.querySelectorAll<HTMLElement>("br[data-pos]");
+  for (let i = anchors.length - 1; i >= 0; i--) {
+    const top = anchors[i].nextElementSibling?.getBoundingClientRect().top;
+    if (top === undefined || top > clientY) continue;
+    const pos = Number(anchors[i].getAttribute("data-pos"));
+    if (Number.isFinite(pos)) return from + Math.min(Math.max(pos, 0), sourceLen);
+  }
+  return from;
+}
+
+/** Source position of the table cell a click landed in: the row's line (the
+ *  delimiter row is not rendered, so body rows sit one line further down), then
+ *  the text after the cell's opening pipe. Falls back to the table's start. */
+function tableClickPos(view: EditorView, start: number, target: EventTarget | null): number {
+  const cell = target instanceof Element ? target.closest("td, th") : null;
+  const row = cell?.closest("tr");
+  const table = row?.closest("table");
+  if (!cell || !row || !table) return start;
+  const rowIndex = Array.from(table.querySelectorAll("tr")).indexOf(row);
+  const colIndex = Array.from(row.children).indexOf(cell);
+  const doc = view.state.doc;
+  const lineNo = doc.lineAt(start).number + (rowIndex === 0 ? 0 : rowIndex + 1);
+  if (rowIndex < 0 || lineNo > doc.lines) return start;
+  const line = doc.line(lineNo);
+  let col = 0;
+  let i = line.text.startsWith("|") ? 1 : line.text.search(/\S|$/);
+  while (col < colIndex) {
+    const next = line.text.indexOf("|", i);
+    if (next < 0) break;
+    i = next + 1;
+    col++;
+  }
+  while (line.text[i] === " ") i++;
+  return line.from + Math.min(i, line.length);
+}
+
+interface BlockState {
+  deck: boolean;
+  ranges: { from: number; to: number }[];
+  decorations: DecorationSet;
+  /** The same ranges as atoms, so a selection takes a block whole or not at all. */
+  atomic: DecorationSet;
+}
+
+function buildBlocks(state: EditorState): BlockState {
+  try {
+    const { deck, blocks } = liveBlocks(state.doc.toString(), syntaxTree(state));
+    const bib = bibOf(state);
+    const builder = new RangeSetBuilder<Decoration>();
+    const atoms = new RangeSetBuilder<Decoration>();
+    for (const b of blocks) {
+      const widget =
+        b.kind === "hide"
+          ? null
+          : b.kind === "slide" || b.kind === "part"
+            ? new SlideWidget(b.source, b.from, bib, b.kind === "part")
+            : new BlockWidget(b.source, b.kind, b.from, bib);
+      const deco = widget ? Decoration.replace({ widget, block: true }) : hiddenBlock;
+      builder.add(b.from, b.to, deco);
+      atoms.add(b.from, b.to, deco);
+    }
+    return { deck, ranges: blocks.map((b) => ({ from: b.from, to: b.to })), decorations: builder.finish(), atomic: atoms.finish() };
+  } catch {
+    // A throwing state field takes the editor with it; source is better than nothing.
+    return { deck: false, ranges: [], decorations: Decoration.none, atomic: Decoration.none };
+  }
+}
+
+/**
+ * The block constructs. A decoration that changes the vertical layout cannot
+ * come from a ViewPlugin (plugins are computed after the layout they would
+ * change), so these live in a state field over the whole document. It rebuilds
+ * on a new syntax tree as well as a new document, which is what catches the
+ * background parse finishing (see `livePlugin`); and when the bib lands, so a
+ * drawn slide's citations show as references. Nothing here reads the
+ * selection: a block stays drawn wherever the cursor is.
+ */
+const blockField = StateField.define<BlockState>({
+  create: (state) => buildBlocks(state),
+  update(value, tr) {
+    if (!tr.docChanged && syntaxTree(tr.startState) === syntaxTree(tr.state) && bibOf(tr.startState) === bibOf(tr.state)) {
+      return value;
+    }
+    return buildBlocks(tr.state);
+  },
+  provide: (f) => [
+    EditorView.decorations.from(f, (v) => v.decorations),
+    EditorView.atomicRanges.of((view) => view.state.field(f).atomic),
+    // A deck in Live view is all drawn slides, with no prose to type into.
+    EditorState.readOnly.from(f, (v) => v.deck),
+  ],
+});
+
+/** The rules' view of the text around [from, to]: the hidden ranges on those
+ *  lines and the line either side, and every drawn block. */
+function modelAround(state: EditorState, from: number, to: number): LiveModel {
+  const doc = state.doc;
+  const a = doc.lineAt(from);
+  const b = doc.lineAt(to);
+  const start = a.number > 1 ? doc.line(a.number - 1).from : a.from;
+  const end = b.number < doc.lines ? doc.line(b.number + 1).to : b.to;
+  return {
+    text: doc.toString(),
+    hides: collect(syntaxTree(state), stateCtx(state), start, end),
+    blocks: state.field(blockField).ranges,
+  };
+}
+
+const modeFacet = Facet.define<() => string, () => string>({ combine: (v) => v[0] ?? (() => "edit") });
+const suggesting = (state: EditorState) => state.facet(modeFacet)() === "suggest";
+
+/** Backspace and Delete aimed at what a reader sees (`backspaceAt`). */
+function liveDelete(forward: boolean) {
+  return (view: EditorView): boolean => {
+    const sel = view.state.selection;
+    if (sel.ranges.length !== 1 || !sel.main.empty || view.state.readOnly) return false;
+    const pos = sel.main.head;
+    const m = modelAround(view.state, pos, pos);
+    const suggest = suggesting(view.state);
+    const edit = forward ? deleteForwardAt(m, pos, suggest) : backspaceAt(m, pos, suggest);
+    if (!edit) return true;
+    if (!edit.changes.length) {
+      view.dispatch({ selection: { anchor: edit.cursor }, scrollIntoView: true, userEvent: "select", annotations: placed.of(true) });
+      return true;
+    }
+    view.dispatch({
+      changes: edit.changes,
+      selection: { anchor: edit.cursor },
+      scrollIntoView: true,
+      userEvent: forward ? "delete.forward" : "delete.backward",
+    });
+    return true;
+  };
+}
+
+/** Bold and italic with nothing selected act on the word under the caret, as
+ *  Google Docs does: already bold, the word's marks go; otherwise the word is
+ *  wrapped. The source View's empty `****` would show here until typed into.
+ *  A selection falls through to the ordinary wrap. */
+function wrapWord(mark: string) {
+  return (view: EditorView): boolean => {
+    const sel = view.state.selection;
+    if (sel.ranges.length !== 1 || !sel.main.empty || view.state.readOnly) return false;
+    const kind = mark === "**" ? "StrongEmphasis" : "Emphasis";
+    for (let n: SyntaxNode | null = syntaxTree(view.state).resolveInner(sel.main.head, -1); n; n = n.parent) {
+      if (n.name === kind && n.firstChild && n.lastChild && n.firstChild.from !== n.lastChild.from) {
+        view.dispatch({
+          changes: [
+            { from: n.firstChild.from, to: n.firstChild.to },
+            { from: n.lastChild.from, to: n.lastChild.to },
+          ],
+          userEvent: "input.wrap",
+        });
+        return true;
+      }
+      if (/^(Paragraph|ATXHeading\d|ListItem|Blockquote)$/.test(n.name)) break;
+    }
+    const word = view.state.wordAt(sel.main.head);
+    if (!word) return false;
+    view.dispatch({ selection: { anchor: word.from, head: word.to }, annotations: placed.of(true) });
+    return wrap(mark, mark)(view);
+  };
+}
+
+/** Left and Right cross a hidden mark in one press: without this the caret
+ *  stops at the mark's far edge, which looks like a key press doing nothing. */
+function stepChar(forward: boolean, plugin: ViewPlugin<{ built: Built }>) {
+  return (view: EditorView): boolean => {
+    const sel = view.state.selection;
+    if (sel.ranges.length !== 1 || !sel.main.empty) return false;
+    const hiddenRanges = view.plugin(plugin)?.built.hiddenRanges ?? [];
+    const allHidden = (a: number, b: number) => {
+      for (let p = a; p < b; ) {
+        const r = hiddenRanges.find((h) => h.from <= p && h.to > p);
+        if (!r) return false;
+        p = r.to;
+      }
+      return true;
+    };
+    let range = sel.main;
+    let next = view.moveByChar(range, forward);
+    for (let i = 0; i < 4 && next.head !== range.head && allHidden(Math.min(range.head, next.head), Math.max(range.head, next.head)); i++) {
+      range = next;
+      next = view.moveByChar(range, forward);
+    }
+    if (next.head === sel.main.head) return false;
+    view.dispatch({ selection: EditorSelection.create([next]), scrollIntoView: true, userEvent: "select" });
+    return true;
+  };
+}
+
+/**
+ * The caret and input rules (`live-edit.ts`) as one transaction filter. Low
+ * precedence, so it runs before suggest mode's filter, which then wraps the
+ * input where these rules have put it.
+ */
+const liveFilter = Prec.low(
+  EditorState.transactionFilter.of((tr) => {
+    if (tr.annotation(placed)) return tr;
+    const ue = tr.annotation(Transaction.userEvent);
+    if (tr.docChanged) {
+      if (!ue || !(ue.startsWith("input") || ue.startsWith("delete")) || ue === "input.wrap") return tr;
+      // An input method's composition is the browser's own text, rewritten
+      // under it at its peril: only a change into a drawn block is refused.
+      const composing = ue.startsWith("input.type.compose");
+      const changes: { from: number; to: number; insert: string }[] = [];
+      tr.changes.iterChanges((fromA, toA, _fb, _tb, ins) => changes.push({ from: fromA, to: toA, insert: ins.toString() }));
+      if (changes.length !== 1) return tr;
+      const { from, to, insert } = changes[0];
+      const state = tr.startState;
+      const m = modelAround(state, from, to);
+      const safe = safeInsert(m, from, to, insert);
+      if (safe === "drop") return [];
+      if (composing) return tr;
+      if (safe) {
+        return { changes: { from: safe.from, to: safe.to, insert: safe.insert }, selection: { anchor: safe.cursor }, scrollIntoView: true, userEvent: ue };
+      }
+      // Edit mode only: suggest mode turns a deletion into struck text, which
+      // keeps every mark anyway.
+      if (to > from && !suggesting(state)) {
+        const kept = keepMarks(m.text, syntaxTree(state), from, to, insert.length > 0);
+        const same = kept.ranges.length === 1 && kept.ranges[0].from === from && kept.ranges[0].to === to;
+        if (same) return tr;
+        const specs = kept.ranges.map((r) => ({ from: r.from, to: r.to, insert: "" }));
+        if (insert) specs.push({ from: kept.insertAt, to: kept.insertAt, insert });
+        const removedBefore = kept.ranges.filter((r) => r.to <= kept.insertAt).reduce((n, r) => n + r.to - r.from, 0);
+        return {
+          changes: specs,
+          selection: { anchor: kept.insertAt - removedBefore + insert.length },
+          scrollIntoView: true,
+          userEvent: ue,
+        };
+      }
+      return tr;
+    }
+    if (!tr.selection) return tr;
+    const state = tr.state;
+    const old = tr.startState.selection.main.head;
+    let moved = false;
+    const ranges = tr.selection.ranges.map((r) => {
+      if (!r.empty) return r;
+      const m = modelAround(state, r.head, r.head);
+      const p = snapCaret(m, r.head, r.head >= old);
+      if (p === r.head) return r;
+      moved = true;
+      return EditorSelection.cursor(p);
+    });
+    if (!moved) return tr;
+    return [tr, { selection: EditorSelection.create(ranges, tr.selection.mainIndex), sequential: true }];
+  }),
+);
+
+/** A copy is the selection's markdown with each span it cuts into closed again
+ *  (`copyText`). */
+const liveCopy = EditorView.clipboardOutputFilter.of((text, state) => {
+  const ranges = state.selection.ranges.filter((r) => !r.empty);
+  if (ranges.length !== 1) return text;
+  const r = ranges[0];
+  try {
+    return copyText(state.doc.toString(), syntaxTree(state), r.from, r.to);
+  } catch {
+    return text;
+  }
+});
+
+/**
+ * A link under the caret shows its address above it, to follow in a new tab or
+ * to edit, which opens Split at the address: Live view never shows a URL in the
+ * text, so this is where it is read.
+ */
+function linkTooltip(state: EditorState): Tooltip | null {
+  const sel = state.selection.main;
+  if (!sel.empty || state.selection.ranges.length !== 1) return null;
+  const link = linkAt(state.doc.toString(), syntaxTree(state), sel.head);
+  if (!link) return null;
+  return {
+    pos: link.from,
+    above: true,
+    create: (view) => {
+      const dom = document.createElement("div");
+      dom.className = "cm-lp-linktip";
+      const a = document.createElement("a");
+      a.href = link.url;
+      a.target = "_blank";
+      a.rel = "noopener noreferrer";
+      a.textContent = link.url;
+      const edit = document.createElement("button");
+      edit.type = "button";
+      edit.textContent = "Edit link";
+      edit.addEventListener("mousedown", (e) => {
+        e.preventDefault();
+        openAt(view, link.urlFrom);
+      });
+      dom.appendChild(a);
+      dom.appendChild(edit);
+      return { dom };
+    },
+  };
+}
+
+const linkTipField = StateField.define<Tooltip | null>({
+  create: (state) => linkTooltip(state),
+  update: (value, tr) => (tr.docChanged || tr.selection ? linkTooltip(tr.state) : value),
+  provide: (f) => showTooltip.from(f),
+});
+
+/**
+ * The Live view extension.
+ *  - `resolveSrc` turns an image's markdown src into a loadable URL (the
+ *    document's asset proxy); it must not throw.
+ *  - `openSource` opens Split with the editor's cursor at a position: where a
+ *    click on a drawn block or a picture goes, and the link popover's Edit.
+ *  - `inlineComments` keeps a comment's words in the text (the local editor,
+ *    where the text is the comment's only copy) rather than showing a marker.
+ *  - `getMode` is the live edit/suggest mode, read at key-press time.
+ * Citations show as references from the editor's `bibField` (cm-citations.ts),
+ * which the editor must include outside this extension's compartment, so
+ * switching views does not drop the library.
+ */
+export const livePreview = (
+  opts: {
+    resolveSrc?: (src: string) => string;
+    openSource?: (pos: number) => void;
+    inlineComments?: boolean;
+    getMode?: () => string;
+  } = {},
+) => {
+  const plugin = livePlugin(opts.resolveSrc ?? ((s) => s));
+  return [
+    plugin,
+    blockField,
+    notesFacet.of(!opts.inlineComments),
+    ...(opts.openSource ? [openSourceFacet.of(opts.openSource)] : []),
+    ...(opts.getMode ? [modeFacet.of(opts.getMode)] : []),
+    Prec.high(
+      keymap.of([
+        { key: "Backspace", run: liveDelete(false) },
+        { key: "Delete", run: liveDelete(true) },
+        { key: "ArrowLeft", run: stepChar(false, plugin) },
+        { key: "ArrowRight", run: stepChar(true, plugin) },
+        { key: "Mod-b", run: wrapWord("**") },
+        { key: "Mod-i", run: wrapWord("*") },
+      ]),
+    ),
+    liveFilter,
+    liveCopy,
+    linkTipField,
+    syntaxHighlighting(liveHighlight),
+  ];
+};

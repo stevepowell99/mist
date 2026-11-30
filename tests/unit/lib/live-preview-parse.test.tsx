@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
 import { describe, it, expect } from "vitest";
 import { EditorState } from "@codemirror/state";
-import { EditorView } from "@codemirror/view";
+import { EditorView, runScopeHandlers } from "@codemirror/view";
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { syntaxTree } from "@codemirror/language";
 import { livePreview } from "~/lib/cm-live-preview";
+import { suggestMode } from "~/lib/cm-suggest";
 
 /**
  * Live preview against the markdown parser's own laziness.
@@ -61,8 +62,12 @@ describe("live preview and the lazy parse", () => {
       expect(blockWidgets(view)).toBe(0);
 
       // The background parse finishes and says so in a transaction that changes
-      // nothing else. That has to be enough to rebuild.
-      await new Promise((r) => setTimeout(r, 800));
+      // nothing else. That has to be enough to rebuild. It runs on idle time, so
+      // under a loaded machine (a full run with coverage) it takes longer: wait
+      // for it, up to a limit, rather than for a fixed time.
+      for (let i = 0; i < 100 && syntaxTree(view.state).length < doc.length; i++) {
+        await new Promise((r) => setTimeout(r, 100));
+      }
       expect(syntaxTree(view.state).length).toBe(doc.length);
       expect(blockWidgets(view)).toBe(1);
     } finally {
@@ -94,7 +99,7 @@ describe("live preview over a deck", () => {
     }
   });
 
-  it("drops back to raw markdown for the slide the cursor is in", () => {
+  it("never drops back to source, wherever the cursor is, and takes no typing", () => {
     const view = new EditorView({
       state: EditorState.create({
         doc: deck,
@@ -104,10 +109,9 @@ describe("live preview over a deck", () => {
       parent: document.body,
     });
     try {
-      // The slide under the cursor is source, so its heading mark is present in
-      // the DOM (hidden by the mark-level decoration, not the block widget).
-      expect(view.dom.querySelectorAll(".cm-lp-slide")).toHaveLength(1);
-      expect(view.dom.textContent).not.toContain("## Slide two");
+      expect(view.dom.querySelectorAll(".cm-lp-slide")).toHaveLength(2);
+      // A deck in Live view is all drawn slides: nothing there to type into.
+      expect(view.state.readOnly).toBe(true);
     } finally {
       view.destroy();
     }
@@ -167,74 +171,236 @@ describe("live preview over a deck", () => {
     }
   });
 
-  const mount = (doc: string, anchor: number) =>
+});
+
+describe("live view over a document: blocks stay drawn and open Split", () => {
+  const doc =
+    "# Title\n\nIntro words.\n\n::: {.card}\nIn the card.\n:::\n\n" +
+    '<svg viewBox="0 0 10 10"><rect width="10" height="10"/></svg>\n\n' +
+    "| a | b |\n| --- | --- |\n| 1 | 2 |\n\nEnd.\n";
+
+  const mount = (text: string, anchor: number, opened: number[] = [], mode = "edit") =>
     new EditorView({
       state: EditorState.create({
-        doc,
+        doc: text,
         selection: { anchor },
-        extensions: [markdown({ base: markdownLanguage }), livePreview()],
+        extensions: [
+          markdown({ base: markdownLanguage }),
+          suggestMode(() => mode as "edit" | "suggest"),
+          livePreview({ openSource: (pos) => opened.push(pos), getMode: () => mode }),
+        ],
       }),
       parent: document.body,
     });
 
-  const partsDeck =
-    "---\nformat: revealjs\n---\n\n# Slide one\n\nIntro words.\n\n::: {.card}\nIn the card.\n:::\n\n" +
-    '<svg viewBox="0 0 10 10"><rect width="10" height="10"/></svg>\n\n## Slide two\n\nsecond\n';
+  const press = (view: EditorView, key: string) =>
+    runScopeHandlers(view, new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }), "editor");
 
-  it("in the slide the cursor is in, keeps every part but the one it touches drawn", () => {
-    const view = mount(partsDeck, partsDeck.indexOf("Intro"));
+  it("draws the card, the SVG and the table wherever the cursor is", () => {
+    const view = mount(doc, doc.indexOf("In the card"));
     try {
-      expect(view.dom.querySelectorAll(".cm-lp-slide")).toHaveLength(1);
-      expect(view.dom.querySelectorAll(".cm-lp-part")).toHaveLength(2);
       expect(view.dom.querySelector(".cm-lp-part .card")).toBeTruthy();
       expect(view.dom.querySelector(".cm-lp-part svg")).toBeTruthy();
-      expect(view.dom.textContent).not.toContain("::: {.card}");
-
-      // Into the card: it alone turns to source, and the SVG stays drawn.
-      view.dispatch({ selection: { anchor: partsDeck.indexOf("In the card") } });
-      expect(view.dom.querySelectorAll(".cm-lp-part")).toHaveLength(1);
-      expect(view.dom.textContent).toContain("::: {.card}");
-      expect(view.dom.querySelector(".cm-lp-part svg")).toBeTruthy();
-
-      // Out of the slide: one card again.
-      view.dispatch({ selection: { anchor: partsDeck.indexOf("second") } });
-      expect(view.dom.querySelectorAll(".cm-lp-part")).toHaveLength(0);
-      expect(view.dom.querySelectorAll(".cm-lp-slide")).toHaveLength(1);
+      expect(view.dom.querySelectorAll(".cm-lp-table table")).toHaveLength(1);
+      expect(view.dom.textContent).not.toContain(":::");
+      expect(view.dom.textContent).not.toContain("| --- |");
     } finally {
       view.destroy();
     }
   });
 
-  it("a click on a part lands in its source after text was typed above it", () => {
-    const view = mount(partsDeck, partsDeck.indexOf("Intro"));
+  it("a click on a table, a card or an SVG asks for Split at that block", () => {
+    const opened: number[] = [];
+    const view = mount(doc, doc.indexOf("End"), opened);
+    try {
+      const cell = Array.from(view.dom.querySelectorAll(".cm-lp-table td")).find((td) => td.textContent === "2")!;
+      cell.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+      view.dom.querySelector(".cm-lp-part .card")!.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, clientY: 0 }));
+      view.dom.querySelector(".cm-lp-part svg")!.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, clientY: 0 }));
+      // The table at the cell clicked; the card and the SVG at their first line.
+      expect(opened).toEqual([doc.indexOf("2 |"), doc.indexOf("::: {.card}"), doc.indexOf("<svg")]);
+      // Live view itself did not move the cursor into the block.
+      expect(view.state.selection.main.head).toBe(doc.indexOf("End"));
+    } finally {
+      view.destroy();
+    }
+  });
+
+  it("a click on a part lands at its source after text was typed above it", () => {
+    const opened: number[] = [];
+    const view = mount(doc, doc.indexOf("Intro"), opened);
     try {
       const before = view.dom.querySelector(".cm-lp-part")!;
-      view.dispatch({ changes: { from: partsDeck.indexOf("Intro"), insert: "More. " } });
+      view.dispatch({ changes: { from: doc.indexOf("Intro"), insert: "More. " } });
       // The part's DOM is kept across the edit (its source did not change), so
       // only a position read at click time is still right.
       const part = view.dom.querySelector(".cm-lp-part")!;
       expect(part).toBe(before);
       part.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, clientY: 0 }));
-      expect(view.state.selection.main.head).toBe(view.state.doc.toString().indexOf("::: {.card}"));
+      expect(opened).toEqual([view.state.doc.toString().indexOf("::: {.card}")]);
     } finally {
       view.destroy();
     }
   });
 
   it("a table inside a drawn part is drawn by the part, never twice", () => {
-    const tableDeck =
-      "---\nformat: revealjs\n---\n\n# Slide one\n\nWords.\n\n::: {.panel}\n\n" +
-      "| a | b |\n| --- | --- |\n| 1 | 2 |\n\n:::\n";
-    const view = mount(tableDeck, tableDeck.indexOf("Words"));
+    const text = "Words.\n\n::: {.panel}\n\n| a | b |\n| --- | --- |\n| 1 | 2 |\n\n:::\n";
+    const view = mount(text, text.indexOf("| a"));
     try {
       expect(view.dom.querySelectorAll(".cm-lp-part table")).toHaveLength(1);
       expect(view.dom.querySelectorAll(".cm-lp-table")).toHaveLength(0);
-      // In the panel but not the table: the table is a block of its own again.
-      view.dispatch({ selection: { anchor: tableDeck.indexOf("::: {.panel}") } });
-      expect(view.dom.querySelectorAll(".cm-lp-part")).toHaveLength(0);
-      expect(view.dom.querySelectorAll(".cm-lp-table")).toHaveLength(1);
     } finally {
       view.destroy();
+    }
+  });
+
+  it("moves a caret placed inside a block out of it, and refuses typing there", () => {
+    const view = mount(doc, doc.indexOf("End"));
+    try {
+      view.dispatch({ selection: { anchor: doc.indexOf("| 1 |") } });
+      // It came from below, so it rests on the blank line above the table.
+      expect(view.state.selection.main.head).toBe(doc.indexOf("| a |") - 1);
+      const at = doc.indexOf("| 1 |");
+      view.dispatch({ changes: { from: at, insert: "X" }, userEvent: "input.type" });
+      expect(view.state.doc.toString()).toBe(doc);
+    } finally {
+      view.destroy();
+    }
+  });
+
+  it("Backspace after a bold word deletes its last letter, and the empty word goes whole", () => {
+    const text = "A **ab** c\n";
+    const view = mount(text, text.indexOf(" c"));
+    try {
+      press(view, "Backspace");
+      expect(view.state.doc.toString()).toBe("A **a** c\n");
+      press(view, "Backspace");
+      expect(view.state.doc.toString()).toBe("A  c\n");
+    } finally {
+      view.destroy();
+    }
+  });
+
+  it("in suggest mode, Backspace after a hidden ++} shrinks that addition", () => {
+    const text = "x {++ab++} y\n";
+    const view = mount(text, text.indexOf(" y"), [], "suggest");
+    try {
+      press(view, "Backspace");
+      expect(view.state.doc.toString()).toBe("x {++a++} y\n");
+      press(view, "Backspace");
+      // The last letter of a suggestion goes with its braces.
+      expect(view.state.doc.toString()).toBe("x  y\n");
+    } finally {
+      view.destroy();
+    }
+  });
+
+  it("in suggest mode, Backspace after struck text steps over it and strikes the next letter", () => {
+    const text = "ab{--cd--} y\n";
+    const view = mount(text, text.indexOf(" y"), [], "suggest");
+    try {
+      press(view, "Backspace");
+      expect(view.state.doc.toString()).toBe(text);
+      press(view, "Backspace");
+      expect(view.state.doc.toString()).toBe("a{--bcd--} y\n");
+    } finally {
+      view.destroy();
+    }
+  });
+
+  it("in suggest mode, typing at either edge of hidden braces lands in the right span", () => {
+    const cases: [number, string][] = [
+      ["x {++ab++}".length, "x {++abZ++} y\n"], // after the hidden ++}
+      ["x {++ab".length, "x {++abZ++} y\n"], // before it
+      ["x ".length, "x {++Zab++} y\n"], // before the hidden {++
+    ];
+    for (const [at, want] of cases) {
+      const text = "x {++ab++} y\n";
+      const view = mount(text, at, [], "suggest");
+      try {
+        view.dispatch({ changes: { from: at, insert: "Z" }, selection: { anchor: at + 1 }, userEvent: "input.type" });
+        expect(view.state.doc.toString()).toBe(want);
+      } finally {
+        view.destroy();
+      }
+    }
+  });
+
+  it("Left and Right cross a hidden mark or a bullet in one press", () => {
+    const text = "- one\n- two\n\nA **b** c\n";
+    const view = mount(text, text.indexOf("two"));
+    try {
+      press(view, "ArrowLeft");
+      expect(view.state.selection.main.head).toBe(text.indexOf("\n"));
+      view.dispatch({ selection: { anchor: text.indexOf("**") } });
+      press(view, "ArrowRight");
+      // Past the hidden `**` and the letter after it: the press moved the caret.
+      expect(view.state.selection.main.head).toBe(text.indexOf("b**") + 1);
+    } finally {
+      view.destroy();
+    }
+  });
+
+  it("Ctrl+B with nothing selected bolds the word under the caret, and a second press unbolds it", () => {
+    const text = "Some words here\n";
+    const view = mount(text, text.indexOf("ords"));
+    const ctrlB = () =>
+      runScopeHandlers(view, new KeyboardEvent("keydown", { key: "b", ctrlKey: true, bubbles: true, cancelable: true }), "editor");
+    try {
+      ctrlB();
+      expect(view.state.doc.toString()).toBe("Some **words** here\n");
+      view.dispatch({ selection: { anchor: view.state.doc.toString().indexOf("ords") } });
+      ctrlB();
+      expect(view.state.doc.toString()).toBe(text);
+    } finally {
+      view.destroy();
+    }
+  });
+
+  it("Backspace at the start of a heading makes it a paragraph", () => {
+    const text = "Para\n\n## Heading\n";
+    const view = mount(text, text.indexOf("Heading"));
+    try {
+      press(view, "Backspace");
+      expect(view.state.doc.toString()).toBe("Para\n\nHeading\n");
+    } finally {
+      view.destroy();
+    }
+  });
+});
+
+describe("live view with marks either side of a drawn block", () => {
+  it("keeps the inline layer when the visible text is split around a one-line block", () => {
+    // The viewport's visible ranges stop at each drawn block. Widened to whole
+    // lines, the ranges either side of a block on one line (an inline SVG) both
+    // take that line, and adding its marks twice, out of order, threw:
+    // CodeMirror dropped the inline layer and every mark in the document showed.
+    const doc =
+      "# Blocks\n\nA **bold** word, a [link](https://example.com).\n\n" +
+      "| a | b |\n| --- | --- |\n| 1 | 2 |\n\n" +
+      '<svg viewBox="0 0 120 40" width="240"><rect x="2" y="2" width="116" height="36"/>' +
+      '<text x="60" y="26">An **SVG** {.x}</text></svg>\n\nAfter the **svg**.\n';
+    const errors: unknown[] = [];
+    const original = console.error;
+    console.error = (...args: unknown[]) => errors.push(args);
+    const view = new EditorView({
+      state: EditorState.create({
+        doc,
+        selection: { anchor: 0 },
+        extensions: [markdown({ base: markdownLanguage }), livePreview()],
+      }),
+      parent: document.body,
+    });
+    try {
+      expect(view.visibleRanges.length).toBeGreaterThan(1);
+      const lines = [...view.dom.querySelectorAll(".cm-line")].map((l) => l.textContent).join("\n");
+      expect(lines).not.toContain("# Blocks");
+      expect(lines).not.toContain("**");
+      expect(lines).not.toContain("](");
+      expect(errors).toEqual([]);
+    } finally {
+      view.destroy();
+      console.error = original;
     }
   });
 });
@@ -245,7 +411,6 @@ describe("live preview over a document with an image", () => {
     const view = new EditorView({
       state: EditorState.create({
         doc,
-        // Away from the heading, whose marks are revealed by a cursor on its line.
         selection: { anchor: doc.indexOf("More text") },
         extensions: [
           markdown({ base: markdownLanguage }),

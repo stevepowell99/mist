@@ -577,6 +577,14 @@ export function applyGrammar(
   return restoreCode(t, masked.tokens);
 }
 
+/** Strip pandoc attribute blocks left on heading lines, e.g. "## Title {#anchor}":
+ *  the `afterConvert` of every renderer that shows a slide or document outside
+ *  the slides build, which reads a slide heading's attributes itself.
+ *  Only blocks starting with # or . are removed, so CriticMarkup ({++ ++} etc.) is left alone. */
+export function stripPandocAttrs(text: string): string {
+  return text.replace(/[ \t]*\{[#.][^}]*\}[ \t]*$/gm, "");
+}
+
 function buildSection(slideMd: string, ctx: AssetCtx): string {
   const lines = slideMd.split("\n");
   // Skip any leading blank lines so the first slide's heading (which follows

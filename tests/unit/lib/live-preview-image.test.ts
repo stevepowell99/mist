@@ -24,7 +24,14 @@ describe("live preview image fallback", () => {
       }),
       parent,
     });
-    const img = parent.querySelector("img.cm-lp-img");
+    // The first parse runs on a time budget, so on a loaded machine (a full run
+    // with coverage, a build beside it) it may not reach the image line yet:
+    // wait for the background parse to draw the picture, up to a limit.
+    let img = parent.querySelector("img.cm-lp-img");
+    for (let i = 0; i < 100 && !img; i++) {
+      await new Promise((r) => setTimeout(r, 50));
+      img = parent.querySelector("img.cm-lp-img");
+    }
     expect(img).not.toBeNull();
     img!.dispatchEvent(new Event("error"));
     // Let the mutation observer deliver, then make the view read it.

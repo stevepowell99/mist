@@ -37,6 +37,85 @@ describe("suggestEdit: insertion", () => {
   });
 });
 
+/**
+ * Live view hides the delimiters, so the caret at a span's edge can sit on
+ * either side of a hidden `{++` or `--}` and both look the same. Typing at any
+ * of those places must land in the span a reader would expect, and never put
+ * one span inside another.
+ */
+describe("suggestEdit: typing beside hidden markup", () => {
+  /** Every caret position from `from` to `to`, each typed into. */
+  const each = (doc: string, from: number, to: number) =>
+    Array.from({ length: to - from + 1 }, (_, i) => {
+      const p = from + i;
+      // Null means the plain insertion stands.
+      return apply(doc, suggestEdit(doc, p, p, "X", false) ?? { changes: [{ from: p, to: p, insert: "X" }], cursor: p + 1 });
+    });
+
+  it("extends a following addition rather than adding a second one before it", () => {
+    expect(apply("a {++bc++}", suggestEdit("a {++bc++}", 2, 2, "X", false))).toBe("a {++X|bc++}");
+  });
+
+  it("types at every edge of an addition into that addition", () => {
+    // Before the opener, after it, before the closer, after it.
+    const doc = "a {++bc++} d";
+    expect(apply(doc, suggestEdit(doc, 2, 2, "X", false))).toBe("a {++X|bc++} d");
+    expect(suggestEdit(doc, 5, 5, "X", false)).toBeNull(); // inside: extends plainly
+    expect(suggestEdit(doc, 7, 7, "X", false)).toBeNull();
+    expect(apply(doc, suggestEdit(doc, 10, 10, "X", false))).toBe("a {++bcX|++} d");
+  });
+
+  it("never types into struck text: before it from its start, after it otherwise", () => {
+    const doc = "a {--bc--} d";
+    // At the struck text's start, before the deletion.
+    expect(apply(doc, suggestEdit(doc, 5, 5, "X", false))).toBe("a {++X|++}{--bc--} d");
+    // In the middle and at the end, after it.
+    expect(apply(doc, suggestEdit(doc, 6, 6, "X", false))).toBe("a {--bc--}{++X|++} d");
+    expect(apply(doc, suggestEdit(doc, 7, 7, "X", false))).toBe("a {--bc--}{++X|++} d");
+    // Inside a delimiter (source view), the nearer edge.
+    expect(apply(doc, suggestEdit(doc, 3, 3, "X", false))).toBe("a {++X|++}{--bc--} d");
+    expect(apply(doc, suggestEdit(doc, 8, 8, "X", false))).toBe("a {--bc--}{++X|++} d");
+  });
+
+  it("joins a replacement's new text when typing after its struck half", () => {
+    const doc = "{--old--}{++new++}";
+    expect(apply(doc, suggestEdit(doc, 6, 6, "X", false))).toBe("{--old--}{++X|new++}");
+    expect(apply(doc, suggestEdit(doc, 9, 9, "X", false))).toBe("{--old--}{++X|new++}");
+  });
+
+  it("treats a substitution's new text as an addition", () => {
+    const doc = "{~~old~>new~~}";
+    expect(suggestEdit(doc, 8, 8, "X", false)).toBeNull();
+    expect(suggestEdit(doc, 11, 11, "X", false)).toBeNull();
+    // After its closer, the new text grows; inside the old text, likewise.
+    expect(apply(doc, suggestEdit(doc, 14, 14, "X", false))).toBe("{~~old~>newX|~~}");
+    expect(apply(doc, suggestEdit(doc, 4, 4, "X", false))).toBe("{~~old~>newX|~~}");
+  });
+
+  it("keeps a highlight and its comment together", () => {
+    const doc = "a {==bc==}{>>note<<} d";
+    // Typing in the highlighted words, or between the pair, goes after the pair.
+    expect(apply(doc, suggestEdit(doc, 6, 6, "X", false))).toBe("a {==bc==}{>>note<<}{++X|++} d");
+    expect(apply(doc, suggestEdit(doc, 10, 10, "X", false))).toBe("a {==bc==}{>>note<<}{++X|++} d");
+    // From the highlight's start, before the pair.
+    expect(apply(doc, suggestEdit(doc, 5, 5, "X", false))).toBe("a {++X|++}{==bc==}{>>note<<} d");
+  });
+
+  it("never nests: every result parses as separate spans", () => {
+    for (const doc of ["a {--bc--} d", "a {==bc==}{>>n<<} d", "{~~o~>n~~}", "x {++ab++}{>>c<<} y"]) {
+      for (const out of each(doc, 0, doc.length)) {
+        const text = out.replace("|", "");
+        const spans = criticSpans(text);
+        // No span's content holds a delimiter: nothing was put inside anything.
+        for (const s of spans) {
+          expect(text.slice(s.contentFrom, s.contentTo)).not.toMatch(/\{\+\+|\+\+\}|\{--|--\}|\{==|==\}|\{>>|<<\}/);
+        }
+        expect(text.replace(/\{\+\+|\+\+\}|\{--|--\}|\{~~|~>|~~\}|\{==|==\}|\{>>|<<\}/g, "")).toContain("X");
+      }
+    }
+  });
+});
+
 describe("suggestEdit: deletion", () => {
   it("wraps a backspaced char as a deletion, cursor before the markup", () => {
     // "abc", cursor after 'c' (offset 3), backspace deletes [2,3)

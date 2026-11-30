@@ -1,6 +1,6 @@
 import { marked } from "marked";
 import DOMPurify from "dompurify";
-import { applyGrammar, stripFrontmatter } from "~/lib/slides-build";
+import { applyGrammar, stripFrontmatter, stripPandocAttrs } from "~/lib/slides-build";
 import { renderCriticHtml } from "~/lib/critic";
 import { insertPosAnchors } from "~/lib/source-anchors";
 import { convertCitations, type BibLibrary } from "~/lib/citations";
@@ -10,7 +10,7 @@ import { convertCitations, type BibLibrary } from "~/lib/citations";
  *  box renders panels/cards/colours without a reveal iframe. Shared by the library
  *  gallery thumbnails and the presenter rail's next-slide preview. */
 export function slideThumbHtml(md: string): string {
-  const converted = applyGrammar(stripFrontmatter(md).body);
+  const converted = applyGrammar(stripFrontmatter(md).body, { afterConvert: stripPandocAttrs });
   return DOMPurify.sanitize(marked.parse(converted, { async: false }) as string);
 }
 
@@ -26,7 +26,7 @@ export function slideThumbHtml(md: string): string {
  *  (render-document.ts); the deck's References slide is reveal's alone. */
 export function slideLiveHtml(source: string, bib: BibLibrary | null = null): string {
   const anchored = insertPosAnchors(source);
-  const converted = applyGrammar(anchored);
+  const converted = applyGrammar(anchored, { afterConvert: stripPandocAttrs });
   const cited = bib ? convertCitations(converted, bib).text : converted;
   const withCritic = renderCriticHtml(cited);
   return DOMPurify.sanitize(marked.parse(withCritic, { async: false }) as string);

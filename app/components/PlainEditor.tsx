@@ -87,9 +87,14 @@ import type { DriveMeta } from "~/shared/types";
  * on any relative image path and left absolute ones working, so the whole live
  * layer collapsed on some documents and not others.
  */
-function liveLayer(resolveSrc: (src: string) => string) {
+function liveLayer(
+  resolveSrc: (src: string) => string,
+  openSource: (pos: number) => void,
+  getMode: () => string,
+) {
   return [
-    livePreview({ resolveSrc }),
+    // The text is a comment's only copy here, so its words stay on the page.
+    livePreview({ resolveSrc, openSource, getMode, inlineComments: true }),
     // Both classes, because they do different halves of the job: live-preview
     // sets the typography, clean-view hides the delimiters. Only the first is
     // what shipped, which gave headings at heading size with their hashes still
@@ -319,14 +324,35 @@ export default function PlainEditor({
     setSplitPct(rememberedNumber(SPLIT_KEY, SPLIT_MIN, SPLIT_MAX, 50));
   }, []);
 
+  /** A click on a drawn block in Live view asks for its source: Split, with the
+   *  cursor put at the block once Live view is off (the effect below). */
+  const pendingSource = useRef<number | null>(null);
+  const openSource = useCallback(
+    (pos: number) => {
+      pendingSource.current = pos;
+      setLayoutPersist("split");
+    },
+    [setLayoutPersist],
+  );
+  const liveLayerHere = useCallback(
+    () => liveLayer(resolveSrc, openSource, () => modeRef.current),
+    [resolveSrc, openSource],
+  );
+
   useEffect(() => {
     layoutRef.current = layout;
-    view.current?.dispatch({
-      effects: liveOn.current.reconfigure(
-        layout === "live" ? liveLayer(resolveSrc) : [],
-      ),
+    const v = view.current;
+    v?.dispatch({
+      effects: liveOn.current.reconfigure(layout === "live" ? liveLayerHere() : []),
     });
-  }, [layout, resolveSrc]);
+    const pos = pendingSource.current;
+    if (v && layout !== "live" && pos !== null) {
+      pendingSource.current = null;
+      const at = Math.min(pos, v.state.doc.length);
+      v.dispatch({ selection: { anchor: at }, effects: EditorView.scrollIntoView(at, { y: "center" }) });
+      v.focus();
+    }
+  }, [layout, liveLayerHere]);
 
   /** Replace only the span that differs, so the cursor and the scroll position
    *  survive an outside edit that did not touch the line being worked on. */
@@ -618,7 +644,7 @@ export default function PlainEditor({
             // Editor view opened typeset anyway, because the effect that turns
             // it off had already run and found no editor to reconfigure.
             bibField.init(() => bibRef.current),
-            liveOn.current.of(layoutRef.current === "live" ? liveLayer(resolveSrc) : []),
+            liveOn.current.of(layoutRef.current === "live" ? liveLayerHere() : []),
             bracketMatching(),
             closeBrackets(),
             codeFolding(),
@@ -698,7 +724,7 @@ export default function PlainEditor({
       view.current = null;
       setEditorView(null);
     };
-  }, [sync.ready, resolveSrc]);
+  }, [sync.ready, liveLayerHere]);
 
   /** Take the version on disk, keeping a copy of this buffer first. */
   const takeDisk = useCallback(async () => {

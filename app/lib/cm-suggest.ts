@@ -35,13 +35,6 @@ function additionAt(doc: string, pos: number) {
     ) ?? null
   );
 }
-function deletionContaining(doc: string, from: number, to: number) {
-  return (
-    criticSpans(doc).find(
-      (s) => s.type === "deletion" && from >= s.contentFrom && to <= s.contentTo,
-    ) ?? null
-  );
-}
 function additionContaining(doc: string, from: number, to: number) {
   return (
     criticSpans(doc).find(
@@ -73,16 +66,54 @@ export function suggestEdit(
   // Pure insertion (typing or plain paste).
   if (!deleting && inserting) {
     if (additionAt(doc, fromA)) return null; // inside an addition: extend plainly
-    if (doc.slice(fromA - 3, fromA) === "++}") {
+    const spans = criticSpans(doc);
+    // A substitution's new text is an addition too.
+    if (spans.some((s) => s.type === "substitution" && fromA >= s.sep!.to && fromA <= s.contentTo)) return null;
+    // Anywhere else inside a span (struck text, a substitution's old text, a
+    // highlight, a comment, or a delimiter itself) the typing goes beside the
+    // span, never into it: one span cannot hold another, so `{++x++}` inside
+    // `{--abc--}` would read as struck text with braces in it. From the
+    // content's start it goes before the span, otherwise after it, and a
+    // highlight with its comment is one span here, so the pair stays a pair.
+    // Live view hides the delimiters, so both edges of a span look alike.
+    let at = fromA;
+    const inside = spans.findIndex((s) => fromA > s.from && fromA < s.to);
+    if (inside >= 0) {
+      const s = spans[inside];
+      const prev = spans[inside - 1];
+      const next = spans[inside + 1];
+      const groupFrom = s.type === "comment" && prev?.type === "highlight" && prev.to === s.from ? prev.from : s.from;
+      const groupTo = s.type === "highlight" && next?.type === "comment" && next.from === s.to ? next.to : s.to;
+      at = fromA <= s.contentFrom ? groupFrom : groupTo;
+    } else {
+      // Between a highlight and its comment, after the pair.
+      const i = spans.findIndex((s) => s.type === "highlight" && s.to === fromA);
+      if (i >= 0 && spans[i + 1]?.type === "comment" && spans[i + 1].from === fromA) at = spans[i + 1].to;
+    }
+    if (doc.slice(at - 3, at) === "++}") {
       // touching the end of a previous addition: extend it
       return {
-        changes: [{ from: fromA - 3, to: fromA, insert: `${insert}++}` }],
-        cursor: fromA - 3 + insert.length,
+        changes: [{ from: at - 3, to: at, insert: `${insert}++}` }],
+        cursor: at - 3 + insert.length,
+      };
+    }
+    if (doc.slice(at - 3, at) === "~~}" && spans.some((s) => s.type === "substitution" && s.to === at)) {
+      // touching the end of a substitution: extend its new text
+      return {
+        changes: [{ from: at - 3, to: at - 3, insert }],
+        cursor: at - 3 + insert.length,
+      };
+    }
+    if (doc.slice(at, at + 3) === "{++") {
+      // touching the start of a following addition: extend it
+      return {
+        changes: [{ from: at + 3, to: at + 3, insert }],
+        cursor: at + 3 + insert.length,
       };
     }
     return {
-      changes: [{ from: fromA, to: fromA, insert: `{++${insert}++}` }],
-      cursor: fromA + 3 + insert.length,
+      changes: [{ from: at, to: at, insert: `{++${insert}++}` }],
+      cursor: at + 3 + insert.length,
     };
   }
 

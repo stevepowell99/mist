@@ -4,4 +4,3 @@
 - To do
   - Open a Drive-bound document and an unbound room on the deployed worker; press the chords from the editor and from a deck preview (D, Ctrl/Cmd+Alt+1, +G, +J, +M); confirm Help lists what works
   - Record the modes proved in the next commit message, per the charter's aim
-- Separate: `tests/unit/lib/live-preview-image.test.ts` (broken image) failed in two full suite runs and passed alone, under a parse-time budget; make it independent of machine load

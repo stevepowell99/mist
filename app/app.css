@@ -412,9 +412,52 @@ body {
 .live-preview .cm-h2 { font-size: 1.5em; }
 .live-preview .cm-h3 { font-size: 1.25em; }
 
-/* A list's `-` shown as a real bullet, and an image shown as the picture. */
+/* A list's `- ` shown as a real bullet, and an image shown as the picture. The
+   bullet stands in for the space after the dash too, so it carries the gap. */
 .cm-lp-bullet {
   color: var(--color-muted);
+  margin-right: 0.45em;
+}
+/* A comment, where its words are in the comments panel: a marker in the line. */
+.cm-lp-note {
+  display: inline-block;
+  width: 0.5em;
+  height: 0.5em;
+  margin: 0 0.15em;
+  border-radius: 50%;
+  background: var(--color-canary);
+  vertical-align: 0.2em;
+  cursor: pointer;
+}
+/* An icon shortcode, drawn as the icon at the text's size and colour. */
+.cm-lp-icon svg {
+  /* Tailwind's base makes every svg a block, which would put each icon on a
+     line of its own. */
+  display: inline-block;
+  width: 1em;
+  height: 1em;
+  vertical-align: -0.12em;
+}
+/* A link's address, above the link the caret is in. */
+.cm-lp-linktip {
+  display: flex;
+  gap: 0.6em;
+  align-items: center;
+  max-width: 32rem;
+  padding: 0.3em 0.6em;
+  font-family: var(--font-sans, system-ui);
+  font-size: 0.85rem;
+}
+.cm-lp-linktip a {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--color-coral);
+}
+.cm-lp-linktip button {
+  flex-shrink: 0;
+  color: var(--color-muted);
+  text-decoration: underline;
 }
 /* Block, not inline: an inline image drags a full line's leading above and
    below it, which leaves a hole in the page. Markdown images sit on their own
@@ -436,12 +479,52 @@ body {
 .cm-lp-cite {
   color: var(--color-muted);
 }
+/* A Pandoc span's words, `[words]{.teal}`, which the parser reads as a link
+   label and colours as one: they are text. */
+.cm-lp-span,
+.cm-lp-span * {
+  color: var(--color-ink) !important;
+}
 
-/* A table and a mermaid diagram stand in for their source until the cursor goes
-   into them. Both are block widgets, so they own their vertical space. */
+/* Drawn blocks (a table, a diagram, a code block, a rule, a document's divs and
+   HTML, a deck's slides) stay drawn in Live view, and a click on one opens Split
+   at it. Block widgets, so they own their vertical space. */
 .cm-lp-block {
   margin: 0.6em 0;
-  cursor: text;
+}
+.cm-lp-block,
+.cm-lp-part,
+.cm-lp-slide {
+  cursor: pointer;
+  /* Rendered HTML, not source: CodeMirror's `break-spaces` would draw every
+     newline between its tags as a blank line. */
+  white-space: normal;
+}
+.cm-lp-block:hover,
+.cm-lp-part:hover,
+.cm-lp-slide:hover {
+  outline: 1px dashed var(--color-border);
+  outline-offset: 2px;
+}
+.cm-lp-code pre {
+  margin: 0;
+  padding: 0.6em 0.8em;
+  border-radius: 0.35em;
+  background: color-mix(in srgb, var(--color-ink) 6%, transparent);
+  font-family: var(--font-mono);
+  font-size: 0.8em;
+  line-height: 1.5;
+  white-space: pre-wrap;
+}
+/* A thematic break, drawn as the rule. */
+.cm-lp-rule {
+  height: 1px;
+  margin: 1em 0;
+  background: var(--color-border);
+}
+/* Lines that draw nothing: frontmatter, a `<style>` block, an HTML comment. */
+.cm-lp-hidden {
+  height: 0;
 }
 .cm-lp-table table {
   border-collapse: collapse;
@@ -466,29 +549,44 @@ body {
   height: auto;
 }
 
-/* A slide, rendered as the deck would show it. Framed as its own card so a run
-   of slides in Live view reads as a deck rather than one flowing document; the
-   fill and ink come from the theme variables `deck-base.css` sets, with a
-   sane fallback for a deck whose theme only fully applies in the real preview. */
-.cm-lp-slide {
+/* Slides, parts and tables carry `preview` so the deck classes reach them; each
+   sits in the text column without the Preview pane's own padding and width. */
+.cm-lp-slide.preview,
+.cm-lp-part.preview,
+.cm-lp-block.preview {
+  max-width: none;
+  margin-inline: 0;
+  padding: 0;
+}
+/* A slide or a document's part (a card, a panel, columns, an inline SVG) is
+   drawn on the reader's page: the theme's page colours where the editor has
+   them, else the house page, light with dark ink. The grammar's pale fills
+   set dark ink for themselves only through `--text`, so on the editor's dark
+   paper their words would be near-white on a pale tint. */
+.cm-lp-slide.preview,
+.cm-lp-part.preview {
+  /* The app's colour tokens, taken from the page's ink, so the `.preview`
+     rules inside (inline code, table borders) draw for this page and not for
+     the editor's dark paper. */
+  --color-ink: var(--ink);
+  --color-border: color-mix(in srgb, var(--ink) 12%, transparent);
+  --color-muted: color-mix(in srgb, var(--ink) 55%, transparent);
+  background: var(--slide-bg, #fff);
+  color: var(--ink);
+}
+/* A slide, framed as its own card so a run of slides in Live view reads as a
+   deck rather than one flowing document. */
+.cm-lp-slide.preview {
   margin: 1.1em 0;
   padding: 1.5em 1.75em;
   border: 1px solid var(--color-border);
   border-radius: 0.5em;
-  background: var(--slide-bg, var(--color-paper));
-  color: var(--ink, var(--color-ink));
   box-shadow: 0 1px 4px color-mix(in srgb, var(--color-ink) 10%, transparent);
 }
-/* One part of the slide being edited (a fenced div, an inline SVG), drawn while
-   the cursor is elsewhere on the slide. It takes the slide's fill and ink, so a
-   dark theme's light text stays readable, without the card's frame. */
-.cm-lp-part {
+.cm-lp-part.preview {
   margin: 0.4em 0;
   padding: 0.5em 0.75em;
   border-radius: 0.35em;
-  background: var(--slide-bg, var(--color-paper));
-  color: var(--ink, var(--color-ink));
-  cursor: text;
 }
 /* A block placed with `top=`/`left=` floats on the slide; alone in the editor it
    has no slide to float on, so it sits in the part's flow. */
@@ -498,16 +596,9 @@ body {
 /* The click-position markers `slideLiveHtml` inserts (source-anchors.ts):
    read by `slideClickPos`, never shown. */
 .cm-lp-slide br[data-pos],
-.cm-lp-part br[data-pos] {
+.cm-lp-part br[data-pos],
+.cm-lp-block br[data-pos] {
   display: none;
-}
-
-/* Pandoc attributes (`{.rounded}`, `{#id}`, `{width=4cm}`) dim rather than
-   hide: they are authoring detail, but you still need to see and edit them. */
-.cm-lp-attr {
-  color: var(--color-muted);
-  opacity: 0.55;
-  font-size: 0.85em;
 }
 
 /* Blockquotes and callouts: the `>` markers go, and the line carries the style.
@@ -562,27 +653,12 @@ body {
   padding: 0 0.1em;
 }
 
-/* A task's checkbox, in place of `- [x]`. The click falls through to the line
-   so the source comes back, which is how every other widget here behaves. */
+/* A task's checkbox, in place of `- [x] `. The click falls through to the line. */
 .cm-lp-task {
   pointer-events: none;
-  margin-right: 0.3em;
+  margin-right: 0.45em;
   vertical-align: -0.08em;
   accent-color: var(--color-coral);
-}
-
-/* A thematic break: the `---` goes and the (now empty) line draws the rule
-   through its middle, so the break reads as a break rather than a blank line. */
-.cm-lp-rule {
-  position: relative;
-}
-.cm-lp-rule::after {
-  content: "";
-  position: absolute;
-  left: 0;
-  right: 0;
-  top: 50%;
-  border-top: 1px solid var(--color-border);
 }
 
 /* Clean view: hide delimiters and comment text only */
@@ -903,21 +979,6 @@ body {
   .upstream-flash { animation: upstream-flash 2.5s ease-in-out infinite; }
 }
 
-/* Live preview reveals the source of the line you are on.
- *
- * clean-view hides delimiters outright, which is right for reading and wrong
- * for writing: you cannot edit a heading's level or fix a bold marker you
- * cannot see. Obsidian's answer is to show the marks on the active line only,
- * so the document reads as typeset and the line under the cursor reads as
- * source. */
-.live-preview .cm-activeLine .cm-delimiter {
-  display: inline;
-}
-
-.live-preview .cm-activeLine .cm-comment {
-  font-size: inherit;
-}
-
 /* The local editor's comments (`inline-comments`, PlainEditor).
  *
  * The Drive editor can hide a comment's text because the comment also lives in
@@ -926,8 +987,7 @@ body {
  * from the prose by a canary tint and a smaller size, so the words it is about
  * keep their underline and the note reads as a note, on every line alike. */
 .inline-comments .cm-comment,
-.inline-comments.clean-view .cm-comment,
-.inline-comments.live-preview .cm-activeLine .cm-comment {
+.inline-comments.clean-view .cm-comment {
   font-size: 0.85em;
   text-decoration: none;
   background-color: color-mix(in srgb, var(--color-canary) 30%, transparent);

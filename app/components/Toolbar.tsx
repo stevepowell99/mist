@@ -67,7 +67,7 @@ export type DocView = "editor" | "live" | "split" | "preview";
  */
 export const VIEW_BUTTONS: { view: DocView; label: string; chord: string; title: string; Icon: () => React.ReactElement }[] = [
   { view: "editor" as const, label: "Source: the markdown as written", chord: "1", Icon: IconEditorOnly },
-  { view: "live" as const, label: "Live preview: the source typeset as you type", chord: "4", Icon: IconLive },
+  { view: "live" as const, label: "Live: the page as a reader sees it, with no markdown showing", chord: "4", Icon: IconLive },
   { view: "split" as const, label: "Split: the source beside the preview", chord: "2", Icon: IconSplit },
   { view: "preview" as const, label: "Preview only", chord: "3", Icon: IconPreviewOnly },
 ].map((b) => ({ ...b, title: `${b.label} (Ctrl/Cmd+Alt+${b.chord})` }));

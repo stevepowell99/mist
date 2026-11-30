@@ -338,6 +338,11 @@ function DocumentLayout({ id, local, initialLive }: { id: string; local: boolean
     [setPreview, defaultEditorPct],
   );
 
+  // Live view shows no markdown, so a click on a drawn block (a table, a card,
+  // a diagram) asks for its source: Split where there is one, the Editor View on
+  // a phone. The editor puts its cursor at the block once Live view is off.
+  const openSourceView = useCallback(() => setView(isDesktop ? "split" : "editor"), [setView, isDesktop]);
+
   // Nudge the split ratio by `delta` percent (editor width). Opens the split
   // from a baseline of 50 if it is not open yet, so the resize keys also enter
   // split. Desktop only; clamped to the drag range.
@@ -1040,6 +1045,7 @@ function DocumentLayout({ id, local, initialLive }: { id: string; local: boolean
                 onViewReady={handleViewReady}
                 onUserEdit={markUserEdited}
                 onImagePaste={drive ? uploadImage : undefined}
+                onOpenSource={openSourceView}
                 className="flex flex-1 flex-col text-base"
               />
             </div>

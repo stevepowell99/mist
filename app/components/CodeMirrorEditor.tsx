@@ -103,6 +103,7 @@ export default function CodeMirrorEditor({
   onViewReady,
   onUserEdit,
   onImagePaste,
+  onOpenSource,
   className,
 }: {
   doc: Y.Doc;
@@ -112,7 +113,7 @@ export default function CodeMirrorEditor({
    *  accept/reject and comment resolve/delete actions. */
   canEdit?: boolean;
   cleanView?: boolean;
-  /** Live preview: hide the markdown syntax marks away from the cursor. */
+  /** Live view: the markdown hidden everywhere, blocks drawn. */
   live?: boolean;
   /** Turn an image's markdown src into a loadable URL, for live preview's inline
    *  images. Same resolution the Preview pane uses. */
@@ -133,6 +134,10 @@ export default function CodeMirrorEditor({
   /** Upload a pasted image and return the markdown path to reference, or null
    *  to let the paste fall through (e.g. non-Drive docs). */
   onImagePaste?: (file: File) => Promise<string | null>;
+  /** Show the source at a position: Live view calls this for a click on a drawn
+   *  block, and the page switches to Split (or to Editor where there is no
+   *  Split). The editor puts its cursor there once Live view is off. */
+  onOpenSource?: (pos: number) => void;
   className?: string;
 }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -147,6 +152,10 @@ export default function CodeMirrorEditor({
   onUserEditRef.current = onUserEdit;
   const onImagePasteRef = useRef(onImagePaste);
   onImagePasteRef.current = onImagePaste;
+  const onOpenSourceRef = useRef(onOpenSource);
+  onOpenSourceRef.current = onOpenSource;
+  // A position Live view asked to show, waiting for Live view to switch off.
+  const pendingSourceRef = useRef<number | null>(null);
   // Ctrl/Cmd+Alt+G goes to a line, unless the page gives G another meaning
   // (the room editor's "editor to the shown slide", in a deck), which wins.
   useChords([
@@ -189,7 +198,17 @@ export default function CodeMirrorEditor({
   // or the file's folder changes.
   const srcRef = useRef(resolveSrc);
   srcRef.current = resolveSrc;
-  const liveExt = () => livePreview({ resolveSrc: (s) => srcRef.current?.(s) ?? s });
+  const liveExt = () =>
+    livePreview({
+      resolveSrc: (s) => srcRef.current?.(s) ?? s,
+      getMode: () => modeRef.current,
+      openSource: (pos) => {
+        const open = onOpenSourceRef.current;
+        if (!open) return;
+        pendingSourceRef.current = pos;
+        open(pos);
+      },
+    });
   const spellcheckExt = (l: string) =>
     EditorView.contentAttributes.of({ spellcheck: "true", autocorrect: "off", autocapitalize: "off", lang: l });
   // The two view-wide classes (clean view's hidden delimiters, live preview's
@@ -339,6 +358,15 @@ export default function CodeMirrorEditor({
     const view = viewRef.current;
     if (!view || !liveCompRef.current) return;
     view.dispatch({ effects: liveCompRef.current.reconfigure(live ? liveExt() : []) });
+    // Live view asked for the source at a position: now that the source shows,
+    // put the cursor there and bring it into view.
+    const pos = pendingSourceRef.current;
+    if (!live && pos !== null) {
+      pendingSourceRef.current = null;
+      const at = Math.min(pos, view.state.doc.length);
+      view.dispatch({ selection: { anchor: at }, effects: EditorView.scrollIntoView(at, { y: "center" }) });
+      view.focus();
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [live]);
 

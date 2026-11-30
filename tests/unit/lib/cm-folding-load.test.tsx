@@ -109,18 +109,17 @@ describe("drawing code folded on load", () => {
     expect(foldedRanges(view.state).size).toBe(0);
   });
 
-  it("sits beside live preview's drawn slide parts without breaking them", async () => {
-    const deck = `---\nformat: revealjs\n---\n\n# Slide one\n\nIntro words.\n\n${svg}\n\n## Slide two\n\nsecond\n`;
-    const view = mount(deck, deck.indexOf("Intro"), [livePreview()]);
+  it("sits beside live view's drawn parts without breaking them", async () => {
+    const doc = `# Title\n\nIntro words.\n\n${svg}\n\nAfter.\n`;
+    const view = mount(doc, doc.indexOf("Intro"), [livePreview()]);
     try {
       await settle();
-      // Folded underneath, and still drawn as a part while the cursor is on the prose.
+      // Folded underneath, for the source views, and drawn as a part in Live view.
       expect(folded(view)).toEqual(['<svg viewBox="0 0 10 10">']);
       expect(view.dom.querySelector(".cm-lp-part svg")).toBeTruthy();
-      // Onto the SVG's first line: its source shows, still folded.
-      view.dispatch({ selection: { anchor: deck.indexOf("<svg") } });
-      expect(view.dom.querySelector(".cm-lp-part")).toBeNull();
-      expect(view.dom.querySelectorAll(".cm-foldPlaceholder")).toHaveLength(1);
+      // The part stays drawn wherever the cursor goes, and its source never shows.
+      view.dispatch({ selection: { anchor: doc.indexOf("<svg") } });
+      expect(view.dom.querySelector(".cm-lp-part svg")).toBeTruthy();
       expect(view.dom.textContent).not.toContain("<rect");
     } finally {
       view.destroy();

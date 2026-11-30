@@ -2,20 +2,13 @@ import { marked } from "marked";
 import DOMPurify from "dompurify";
 import { rewriteImages } from "~/lib/asset-urls";
 import { convertCitations, formatReferenceList } from "~/lib/citations";
-import { applyGrammar } from "~/lib/slides-build";
+import { applyGrammar, stripPandocAttrs } from "~/lib/slides-build";
 import { renderCriticHtml } from "~/lib/critic";
 import { insertPosAnchors } from "~/lib/source-anchors";
 import { stripFrontmatter } from "~/lib/thread-serialization";
 import { stripMistBanner } from "~/shared/mist-banner";
 import type { DriveMeta } from "~/shared/types";
 import type { BibLibrary } from "~/lib/citations";
-
-/** Strip pandoc attribute blocks left on heading lines, e.g. "## Title {#anchor}".
- * Runs AFTER the grammar conversions, so only leftover heading attrs remain.
- * Only blocks starting with # or . are removed, so CriticMarkup ({++ ++} etc.) is left alone. */
-function stripPandocAttrs(text: string): string {
-  return text.replace(/[ \t]*\{[#.][^}]*\}[ \t]*$/gm, "");
-}
 
 export interface RenderContext {
   /** For rewriting relative image paths; null for a document with no folder. */
