@@ -109,8 +109,12 @@ with sync_playwright() as p:
     wait_text(C)
     ok, t = converge([A, B, C])
     check("three visitors see the same text", ok)
-    first_body = [l for l in t.split("\n") if l.strip() and not l.startswith("#") and not l.startswith("---")][0]
+    body_lines = [l for l in t.split("\n") if l.strip() and not l.startswith("#") and not l.startswith("---")]
+    first_body = body_lines[0]
     anchor = first_body[:25]
+    # The comment step selects words from a line the earlier steps leave
+    # alone: on a fresh file they edit the first body line.
+    comment_on = (body_lines[1] if len(body_lines) > 1 else first_body)[8:18]
 
     # --- simultaneous typing, three suggesters ---------------------------
     cursor(A, anchor)
@@ -175,7 +179,7 @@ with sync_playwright() as p:
 
     # --- comment and reply between suggesters -----------------------------
     try:
-        C.evaluate("(needle) => { const v = %s; const d = v.state.doc.toString(); const i = d.indexOf(needle); v.dispatch({ selection: { anchor: i, head: i + needle.length }, scrollIntoView: true }); v.focus(); }" % VIEW, first_body[8:18])
+        C.evaluate("(needle) => { const v = %s; const d = v.state.doc.toString(); const i = d.indexOf(needle); v.dispatch({ selection: { anchor: i, head: i + needle.length }, scrollIntoView: true }); v.focus(); }" % VIEW, comment_on)
         C.wait_for_selector(".cm-sel-btn", timeout=5000)
         C.locator(".cm-sel-btn", has_text="Comment").click()
         C.get_by_placeholder("Add a comment...").fill(f"Cy asks {stamp}")
@@ -193,6 +197,7 @@ with sync_playwright() as p:
         body = A.inner_text("body")
         check("suggesters are not offered Accept or Reject", "ACCEPT" not in body.upper().replace("ACCEPTED", ""), "")
     except Exception as e:
+        print("  [comment step]", str(e)[:1500], flush=True)
         check("comment and reply between suggesters", False, str(e)[:200])
 
     # --- reload storm ------------------------------------------------------
@@ -251,11 +256,12 @@ with sync_playwright() as p:
         end = time.time() + 60
         while time.time() < end and not all("SYNCED" in status(x).upper() for x in (A, B, C)):
             time.sleep(2)
-        sts = [status(x)[:60] for x in (A, B, C)]
-        check("every visitor shows Synced after the edits", all("SYNCED" in s.upper() for s in sts), sts)
+        sts = [status(x) for x in (A, B, C)]
+        check("every visitor shows Synced after the edits", all("SYNCED" in s.upper() for s in sts), [s[-60:] for s in sts])
         log = A.evaluate("async ([id, k]) => (await fetch(`/agents/document-agent/${id}?synclog=1&k=${encodeURIComponent(k)}`)).json()", [doc_id, key])
         events = [e["event"] + " " + e["detail"] for e in log.get("log", [])][:14]
-        bad = [e for e in events if not (e.startswith("open") or e.startswith("save "))]
+        # `reopen`: the file opened again through /open reaches this same room.
+        bad = [e for e in events if not (e.startswith(("open", "reopen", "save ")))]
         check("sync log shows only opens and saves", not bad, events[:6])
         final = text(A)
         print("FINAL_LENGTH", len(final), "MARKERS", final.count("{++"), final.count("{--"), final.count("{>>"), flush=True)
