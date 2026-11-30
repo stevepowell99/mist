@@ -118,7 +118,9 @@ const VIEW_KEY = "gmist.plain.view";
 const REVIEW_KEY = "gmist.plain.review";
 const HELPER_KEY = "gmist.plain.helper";
 const MODE_KEY = "gmist.plain.mode";
-/** How the Preview shows suggestions: Suggestions, Final or Original. */
+/** How the Preview shows suggestions: Suggestions, Final or Original. Kept per
+ *  file (the key ends with the file's id), so a Final chosen on one file does
+ *  not hide the suggestions of the next. */
 const CRITIC_VIEW_KEY = "gmist.plain.criticView";
 /** The editor's share of the split, in percent, kept within SPLIT_MIN..SPLIT_MAX. */
 const SPLIT_KEY = "gmist.plain.split";
@@ -174,10 +176,17 @@ export default function PlainEditor({
   /** Split view: the editor's width, dragged on the divider and remembered per browser. */
   const [splitPct, setSplitPct] = useState(50);
   const [criticView, setCriticView] = useState<CriticView>("suggestions");
-  const chooseCriticView = useCallback((v: CriticView) => {
-    setCriticView(v);
-    remember(CRITIC_VIEW_KEY, v);
-  }, []);
+  const chooseCriticView = useCallback(
+    (v: CriticView) => {
+      setCriticView(v);
+      remember(`${CRITIC_VIEW_KEY}:${fileId}`, v);
+    },
+    [fileId],
+  );
+  useEffect(() => {
+    // After mount: the server has no localStorage.
+    setCriticView(remembered(`${CRITIC_VIEW_KEY}:${fileId}`, CRITIC_VIEWS, "suggestions"));
+  }, [fileId]);
   const splitRef = useRef<HTMLDivElement | null>(null);
   const setSplitClamped = useCallback((p: number) => setSplitPct(Math.min(SPLIT_MAX, Math.max(SPLIT_MIN, p))), []);
   const startSplitDrag = useSplitDrag(splitRef, setSplitClamped);
@@ -330,7 +339,6 @@ export default function PlainEditor({
     setHelperOpen(remembered(HELPER_KEY, ["yes", "no"] as const, "no") === "yes");
     setMode(remembered(MODE_KEY, ["edit", "suggest"] as const, "edit"));
     setSplitPct(rememberedNumber(SPLIT_KEY, SPLIT_MIN, SPLIT_MAX, 50));
-    setCriticView(remembered(CRITIC_VIEW_KEY, CRITIC_VIEWS, "suggestions"));
   }, []);
 
   /** A click on a drawn block in Live view asks for its source: Split, with the

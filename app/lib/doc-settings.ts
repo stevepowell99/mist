@@ -32,6 +32,9 @@ export interface DocSettings {
 
 const KEY = "mistDocSettings";
 const DEFAULT_ENTRY = "_default";
+/** Settings a new file does not inherit: a Final or Original Preview chosen on
+ *  one file would otherwise hide the suggestions of the next one opened. */
+const FILE_ONLY: (keyof DocSettings)[] = ["criticView"];
 
 /** A stable key for a file across re-imports: Drive file id, or the doc id for
  *  an unbacked doc. */
@@ -57,12 +60,15 @@ export function loadDocSettings(fileKey: string): DocSettings {
   return { ...(all[DEFAULT_ENTRY] ?? {}), ...(all[fileKey] ?? {}) };
 }
 
-/** Merge a change into the file's settings AND the most-recent default. */
+/** Merge a change into the file's settings AND the most-recent default (all but
+ *  the FILE_ONLY ones). */
 export function saveDocSettings(fileKey: string, patch: DocSettings): void {
   if (typeof window === "undefined") return;
   const all = readAll();
   all[fileKey] = { ...(all[fileKey] ?? {}), ...patch };
-  all[DEFAULT_ENTRY] = { ...(all[DEFAULT_ENTRY] ?? {}), ...patch };
+  const shared = { ...patch };
+  for (const k of FILE_ONLY) delete shared[k];
+  all[DEFAULT_ENTRY] = { ...(all[DEFAULT_ENTRY] ?? {}), ...shared };
   try {
     window.localStorage.setItem(KEY, JSON.stringify(all));
   } catch {
