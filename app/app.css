@@ -488,7 +488,13 @@ body {
 
 /* Drawn blocks (a table, a diagram, a code block, a rule, a document's divs and
    HTML, a deck's slides) stay drawn in Live view, and a click on one opens Split
-   at it. Block widgets, so they own their vertical space. */
+   at it. Block widgets, so they own their vertical space. Each sits in a
+   `.cm-lp-blockroot` that takes no margin of its own and keeps the drawn
+   element's margins inside it, because CodeMirror counts a block widget's height
+   without margins and would place every click below it too low. */
+.cm-lp-blockroot {
+  display: flow-root;
+}
 .cm-lp-block {
   margin: 0.6em 0;
 }

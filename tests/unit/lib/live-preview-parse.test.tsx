@@ -209,6 +209,21 @@ describe("live view over a document: blocks stay drawn and open Split", () => {
     }
   });
 
+  it("each drawn block is the child of a margin-free root, so its margins count in the measured height", () => {
+    const view = mount(doc, doc.indexOf("End"));
+    try {
+      const drawn = view.dom.querySelectorAll(".cm-lp-part, .cm-lp-slide, .cm-lp-block");
+      expect(drawn.length).toBeGreaterThan(0);
+      for (const el of drawn) {
+        const root = el.parentElement!;
+        expect(root.className).toBe("cm-lp-blockroot");
+        expect(root.parentElement!.classList.contains("cm-content")).toBe(true);
+      }
+    } finally {
+      view.destroy();
+    }
+  });
+
   it("a click on a table, a card or an SVG asks for Split at that block", () => {
     const opened: number[] = [];
     const view = mount(doc, doc.indexOf("End"), opened);

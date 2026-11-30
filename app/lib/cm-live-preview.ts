@@ -1073,6 +1073,20 @@ const liveHighlight = HighlightStyle.define([
 ]);
 
 /**
+ * A block widget's root, holding the drawn element. CodeMirror measures a block
+ * widget by its border box, so a vertical margin on the root (a table's, a
+ * slide's, a card's) would leave its height map short and put every click below
+ * the block too low. The root takes no margin, and `flow-root` keeps the drawn
+ * element's margins inside the box it measures.
+ */
+function blockRoot(drawn: HTMLElement): HTMLElement {
+  const root = document.createElement("div");
+  root.className = "cm-lp-blockroot";
+  root.appendChild(drawn);
+  return root;
+}
+
+/**
  * A drawn block: a table, a diagram, a code block or a rule. A click opens
  * Split at the block (a table: at the cell clicked).
  */
@@ -1110,12 +1124,13 @@ class BlockWidget extends WidgetType {
       pre.appendChild(code);
       wrap.appendChild(pre);
     }
-    wrap.addEventListener("mousedown", (e) => {
+    const root = blockRoot(wrap);
+    root.addEventListener("mousedown", (e) => {
       e.preventDefault();
-      const start = widgetPos(view, wrap, this.from);
+      const start = widgetPos(view, root, this.from);
       openAt(view, this.kind === "table" ? tableClickPos(view, start, e.target) : start);
     });
-    return wrap;
+    return root;
   }
   get estimatedHeight() {
     if (this.kind === "rule") return 24;
@@ -1172,12 +1187,13 @@ class SlideWidget extends WidgetType {
     wrap.className = `${this.part ? "cm-lp-part" : "cm-lp-slide"} preview font-serif`;
     wrap.innerHTML = slideLiveHtml(this.source, this.bib);
     void runMermaid(wrap);
-    wrap.addEventListener("mousedown", (e) => {
+    const root = blockRoot(wrap);
+    root.addEventListener("mousedown", (e) => {
       e.preventDefault();
-      const from = widgetPos(view, wrap, this.from);
+      const from = widgetPos(view, root, this.from);
       openAt(view, slideClickPos(wrap, e.clientY, from, this.source.length));
     });
-    return wrap;
+    return root;
   }
   get estimatedHeight() {
     // A rough guess only: CodeMirror re-measures the real height once the
