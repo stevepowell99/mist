@@ -223,7 +223,10 @@ export default function SlidesView({
   // the cursor follow does not send that move back to the deck. Echoed, it would
   // hide every fragment of a slide reached by stepping back, and in a burst of
   // steps it could pull the deck back to a slide it had already left. Kept only
-  // while the cursor is still there.
+  // while the cursor is still there. It is where the caret landed, read back
+  // after the move, not where it was sent: Live view snaps a caret out of hidden
+  // marks, forward to the slide's end past a drawn block or back into the slide
+  // before, and an echo of that showed a slide fully built on arrival.
   const deckPlaced = useRef<number | null>(null);
   const cursorRef = useRef(cursorOffset);
   cursorRef.current = cursorOffset;
@@ -276,8 +279,8 @@ export default function SlidesView({
       if (click && !posOnScreen(view, head)) view.dispatch({ effects: scrollPosToTop(start) });
       return;
     }
-    deckPlaced.current = start;
     revealPosAtTop(view, start);
+    deckPlaced.current = view.state.selection.main.head;
   };
 
   useEffect(() => {
