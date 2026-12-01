@@ -888,6 +888,20 @@ body {
   background-color: color-mix(in srgb, var(--color-border) 40%, transparent);
 }
 
+/* A document's table sizes its cells by how many words it holds
+   (`table-size.ts`), on screen and in print, never below 9pt. On the cells, so
+   the step is relative to whatever size the table already has (Live draws its
+   tables a little smaller). */
+.preview table.table-small :is(th, td) {
+  font-size: max(9pt, 0.9em);
+}
+.preview table.table-smaller :is(th, td) {
+  font-size: max(9pt, 0.8em);
+}
+.preview table.table-smallest :is(th, td) {
+  font-size: max(9pt, 0.7em);
+}
+
 .preview blockquote {
   border-left: 3px solid var(--color-border);
   padding-left: 1em;

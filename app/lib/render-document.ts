@@ -6,6 +6,7 @@ import { applyGrammar, stripPandocAttrs } from "~/lib/slides-build";
 import { renderCriticView, type CriticView } from "~/lib/critic";
 import { insertPosAnchors } from "~/lib/source-anchors";
 import { stripFrontmatter } from "~/lib/thread-serialization";
+import { sizeTables } from "~/lib/table-size";
 import { stripMistBanner } from "~/shared/mist-banner";
 import type { DriveMeta } from "~/shared/types";
 import type { BibLibrary } from "~/lib/citations";
@@ -57,5 +58,5 @@ export function renderDocumentHtml(markdown: string, ctx: RenderContext): string
 
   const withCritic = renderCriticView(body, ctx.critic ?? "suggestions");
   const raw = (marked.parse(withCritic, { async: false }) as string) + references;
-  return DOMPurify.sanitize(raw);
+  return sizeTables(DOMPurify.sanitize(raw));
 }

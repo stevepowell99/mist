@@ -30,6 +30,7 @@ import { MERMAID_START, runMermaid } from "./mermaid";
 import { criticSpans, type CriticSpan } from "./critic";
 import { CALLOUT_ALIAS, divFence, isSlideDeck, slideSpans, stripFrontmatter } from "./slides-build";
 import { slideLiveHtml } from "./slide-thumb";
+import { sizeTables } from "./table-size";
 import { citationSpans, convertCitations, formatReferenceList, type BibLibrary } from "./citations";
 import { bibOf } from "./cm-citations";
 import { hasIcon, renderIcon } from "./icons";
@@ -1249,7 +1250,7 @@ class BlockWidget extends WidgetType {
     if (this.kind === "table") {
       // The house render, so a cell's spans, icons and suggestions show as they do in Preview.
       wrap.classList.add("preview");
-      wrap.innerHTML = slideLiveHtml(this.source, this.bib);
+      wrap.innerHTML = sizeTables(slideLiveHtml(this.source, this.bib));
     } else if (this.kind === "mermaid") {
       const pre = document.createElement("pre");
       const code = document.createElement("code");
@@ -1351,7 +1352,9 @@ class SlideWidget extends WidgetType {
   toDOM(view: EditorView) {
     const wrap = document.createElement("div");
     wrap.className = `${this.part ? "cm-lp-part" : "cm-lp-slide"} preview font-serif`;
-    wrap.innerHTML = slideLiveHtml(this.source, this.bib);
+    // A part is in a document, whose tables size themselves; a slide is a deck's.
+    const html = slideLiveHtml(this.source, this.bib);
+    wrap.innerHTML = this.part ? sizeTables(html) : html;
     void runMermaid(wrap);
     const root = blockRoot(wrap);
     root.addEventListener("mousedown", (e) => {
