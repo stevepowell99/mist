@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { markdownLanguage } from "@codemirror/lang-markdown";
+import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { EditorState } from "@codemirror/state";
 import { editCaret, hideRanges, liveBlocks, livePreview } from "~/lib/cm-live-preview";
 import { parseBib } from "~/lib/citations";
@@ -315,5 +315,17 @@ describe("the caret an edit leaves (editCaret)", () => {
     expect(editCaret(s.update({ selection: { anchor: 2 }, userEvent: "select.pointer" }).state)).toBeNull();
     // The outline, a comment card or a drawn block's click: a placement, not an edit.
     expect(editCaret(s.update({ selection: { anchor: 2 } }).state)).toBeNull();
+  });
+});
+
+describe("Enter at a span's edge in Live view", () => {
+  it("starts the new line after the span's hidden marks, not inside them", () => {
+    const doc = "Try [phrase]{.word}\n";
+    const s = EditorState.create({ doc, extensions: [markdown({ base: markdownLanguage }), livePreview()] });
+    // Where End leaves the caret: before the hidden `]{.word}`.
+    const pos = doc.indexOf("]");
+    const after = s.update({ changes: { from: pos, insert: "\n" }, selection: { anchor: pos + 1 }, userEvent: "input" }).state;
+    expect(after.doc.toString()).toBe("Try [phrase]{.word}\n\n");
+    expect(after.selection.main.head).toBe(doc.indexOf("\n") + 1);
   });
 });

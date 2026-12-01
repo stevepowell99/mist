@@ -3,6 +3,7 @@ import { markdownLanguage } from "@codemirror/lang-markdown";
 import { hideRanges, liveBlocks } from "~/lib/cm-live-preview";
 import {
   backspaceAt,
+  breakOutside,
   copyText,
   deleteForwardAt,
   keepMarks,
@@ -250,5 +251,38 @@ describe("the link under the caret", () => {
       urlFrom: text.indexOf("https"),
     });
     expect(linkAt(text, parse(text), 1)).toBeNull();
+  });
+});
+
+describe("a line break at a span's edge (breakOutside)", () => {
+  /** Where a break typed at `|` lands, shown as `|` in the text. */
+  const at = (marked: string) => {
+    const { text, pos } = caret(marked);
+    const p = breakOutside(model(text), parse(text), pos);
+    return text.slice(0, p) + "|" + text.slice(p);
+  };
+
+  it("goes after the hidden marks that close a span", () => {
+    // End on a line ending in a span stops before its hidden `]{.word}`.
+    expect(at("Try [phrase|]{.word}")).toBe("Try [phrase]{.word}|");
+    expect(at("See [the site|](https://example.com)")).toBe("See [the site](https://example.com)|");
+    expect(at("A **bold|** word")).toBe("A **bold**| word");
+    expect(at("An {++added|++} end")).toBe("An {++added++}| end");
+  });
+
+  it("goes before the hidden marks that open one", () => {
+    expect(at("[|the site](https://example.com) and more")).toBe("|[the site](https://example.com) and more");
+    expect(at("A **|bold** word")).toBe("A |**bold** word");
+  });
+
+  it("leaves nested spans together", () => {
+    expect(at("A **[link|](u)** end")).toBe("A **[link](u)**| end");
+  });
+
+  it("stays between a span's words, outside a span, and where the marks show", () => {
+    expect(at("A **bo|ld** word")).toBe("A **bo|ld** word");
+    expect(at("A **bold**| word")).toBe("A **bold**| word");
+    // A bare `[words]` keeps its brackets in view, so the caret is where it is drawn.
+    expect(at("A [note|] here")).toBe("A [note|] here");
   });
 });

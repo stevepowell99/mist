@@ -278,6 +278,47 @@ export function keepMarks(
   return { ranges, insertAt: ranges.find((r) => r.from >= from)?.from ?? from };
 }
 
+/** The end of the run of hidden marks that `pos` starts or sits in. */
+function hiddenRunEnd(m: LiveModel, pos: number): number {
+  let p = pos;
+  for (let r = m.hides.find((h) => isHidden(h) && h.from <= p && h.to > p); r; r = m.hides.find((h) => isHidden(h) && h.from <= p && h.to > p)) p = r.to;
+  return p;
+}
+
+/** The start of the run of hidden marks that `pos` ends or sits in. */
+function hiddenRunStart(m: LiveModel, pos: number): number {
+  let p = pos;
+  for (let r = m.hides.find((h) => isHidden(h) && h.from < p && h.to >= p); r; r = m.hides.find((h) => isHidden(h) && h.from < p && h.to >= p)) p = r.from;
+  return p;
+}
+
+/**
+ * Where a line break typed at `pos` goes. A caret drawn at the edge of a
+ * span's words, with only the span's hidden marks between it and the outside,
+ * looks the same on either side of the marks, and a break inside them splits
+ * the span (`[words\n]{.teal}`, `**bold\n**`), which a reader never means. So
+ * the break goes outside: after a closing run, before an opening one. A break
+ * between a span's words still splits it, and a span whose marks show (as
+ * written, or a bare `[words]`) keeps the caret where it is drawn.
+ */
+export function breakOutside(m: LiveModel, tree: Tree, pos: number): number {
+  let p = pos;
+  // Innermost first, so a break leaves nested spans one at a time.
+  for (const w of wrapsOver(m.text, tree, pos, pos)) {
+    if (!(w.from < p && p < w.to)) continue;
+    if (p === w.close.from) {
+      const end = hiddenRunEnd(m, p);
+      if (end < w.close.to) break;
+      p = end;
+    } else if (p === w.open.to) {
+      const start = hiddenRunStart(m, p);
+      if (start > w.open.from) break;
+      p = start;
+    } else break;
+  }
+  return p;
+}
+
 /**
  * The text a copy of [from, to] puts on the clipboard: the markdown of the
  * selection, with each span it cuts into closed again (a copy from the middle

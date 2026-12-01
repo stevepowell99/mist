@@ -36,6 +36,7 @@ import { bibOf } from "./cm-citations";
 import { hasIcon, renderIcon } from "./icons";
 import {
   backspaceAt,
+  breakOutside,
   copyText,
   deleteForwardAt,
   keepMarks,
@@ -1616,11 +1617,16 @@ const liveFilter = Prec.low(
       const { from, to, insert } = changes[0];
       const state = tr.startState;
       const m = modelAround(state, from, to);
-      const safe = safeInsert(m, from, to, insert);
+      // A line break never lands inside a span's hidden marks (`breakOutside`).
+      const at = from === to && insert.includes("\n") ? breakOutside(m, syntaxTree(state), from) : from;
+      const safe = safeInsert(m, at, at === from ? to : at, insert);
       if (safe === "drop") return [];
       if (composing) return tr;
       if (safe) {
         return { changes: { from: safe.from, to: safe.to, insert: safe.insert }, selection: { anchor: safe.cursor }, scrollIntoView: true, userEvent: ue };
+      }
+      if (at !== from) {
+        return { changes: { from: at, insert }, selection: { anchor: at + insert.length }, scrollIntoView: true, userEvent: ue };
       }
       // Edit mode only: suggest mode turns a deletion into struck text, which
       // keeps every mark anyway.
