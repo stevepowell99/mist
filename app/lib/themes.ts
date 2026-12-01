@@ -54,6 +54,24 @@ export function resolveThemeName(frontmatter: string): string {
 
 /** The CSS to inject for a deck or doc: the shared brand layer plus the resolved
  *  theme. Safe to drop into a `<style>` in either the iframe or the Preview. */
+/**
+ * A document's theme for its Live view. Live is the editor, which already takes
+ * the Preview's measure and type through `.live-preview` (app.css), so the theme
+ * is the same sheet aimed at the editor's page (`.live-preview .cm-content` for
+ * `.preview`) and at its heading lines (`.cm-h1`-`.cm-h6` for `h1`-`h6`). Only
+ * the theme's rules change hands; the Preview's layout rules stay where they are.
+ */
+export function liveThemeCss(frontmatter: string): string {
+  return themeForLive(themeCss(frontmatter));
+}
+
+/** The rewrite `liveThemeCss` makes, on any theme sheet. */
+export function themeForLive(css: string): string {
+  return css
+    .replace(/\.preview(?![\w-])/g, ".live-preview .cm-content")
+    .replace(/(\.cm-content\)?\s+)h([1-6])\b/g, "$1.cm-h$2");
+}
+
 export function themeCss(frontmatter: string): string {
   const theme = THEME_RAW[resolveThemeName(frontmatter)] ?? THEME_RAW[DEFAULT_THEME];
   // Each theme loads its own web font with an `@import` at the top of its file,

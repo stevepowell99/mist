@@ -31,7 +31,6 @@ export const IconEditorOnly = () => svg(<><path d="m16 18 6-6-6-6" /><path d="m8
 // bar, so the pair reads as "source" then "typeset".
 export const IconLive = () => svg(<><path d="M4 6h9" strokeWidth="3.5" /><path d="M4 11h16M4 15h16M4 19h10" /></>);
 export const IconSplit = () => svg(<><rect x="3" y="4" width="18" height="16" rx="1" /><path d="M12 4v16" /></>);
-export const IconPreviewOnly = () => svg(<><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z" /><circle cx="12" cy="12" r="3" /></>);
 // A tree of headings, for the outline (or a deck's slide list).
 export const IconOutline = () => svg(<>
   <path d="M21 12h-8" /><path d="M21 6H8" /><path d="M21 18h-8" />
@@ -58,19 +57,41 @@ export const IconMore = () => svg(<>
   <circle cx="5" cy="12" r="1" /><circle cx="12" cy="12" r="1" /><circle cx="19" cy="12" r="1" />
 </>);
 
-/** The four exclusive layouts the navbar, keyboard and URL all name. */
+// A slide: the deck on its own.
+export const IconDeck = () => svg(<><rect x="2" y="5" width="20" height="13" rx="1.5" /><path d="M6 9.5h12M6 13.5h7" /></>);
+
+/** The exclusive layouts the navbar, keyboard and URL all name. `preview` is a
+ *  deck's alone: a document's page is Live view, so a document has no preview. */
 export type DocView = "editor" | "live" | "split" | "preview";
 
+export interface ViewButton {
+  view: DocView;
+  label: string;
+  chord: string;
+  title: string;
+  Icon: () => React.ReactElement;
+}
+
 /**
- * The view group, in the one order both editors use. Each view's Ctrl/Cmd+Alt
+ * The view group a file offers, in the one order both editors use: Source,
+ * Live and Split for every file, and Deck for a deck. Each view's Ctrl/Cmd+Alt
  * chord is written once here, for its tooltip and for the Help panel's list.
  */
-export const VIEW_BUTTONS: { view: DocView; label: string; chord: string; title: string; Icon: () => React.ReactElement }[] = [
-  { view: "editor" as const, label: "Source: the markdown as written", chord: "1", Icon: IconEditorOnly },
-  { view: "live" as const, label: "Live: the page as a reader sees it, with no markdown showing", chord: "4", Icon: IconLive },
-  { view: "split" as const, label: "Split: the source beside the preview", chord: "2", Icon: IconSplit },
-  { view: "preview" as const, label: "Preview only", chord: "3", Icon: IconPreviewOnly },
-].map((b) => ({ ...b, title: `${b.label} (Ctrl/Cmd+Alt+${b.chord})` }));
+export function viewButtons(deck: boolean): ViewButton[] {
+  const views = [
+    { view: "editor" as const, label: "Source: the markdown as written", chord: "1", Icon: IconEditorOnly },
+    { view: "live" as const, label: "Live: the page as a reader sees it, with no markdown showing", chord: "4", Icon: IconLive },
+    { view: "split" as const, label: deck ? "Split: the source beside the deck" : "Split: the source beside the page", chord: "2", Icon: IconSplit },
+    ...(deck ? [{ view: "preview" as const, label: "Deck: the slides alone", chord: "3", Icon: IconDeck }] : []),
+  ];
+  return views.map((b) => ({ ...b, title: `${b.label} (Ctrl/Cmd+Alt+${b.chord})` }));
+}
+
+/** The view a file can show for `v`: a document asked for the deck-only view
+ *  (an old link, a saved layout) gets Live. */
+export function viewFor(v: DocView, deck: boolean): DocView {
+  return v === "preview" && !deck ? "live" : v;
+}
 
 /** A segmented navbar toggle, kept DRY across the Mode and View groups. */
 export function ToolbarToggle({

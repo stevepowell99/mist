@@ -13,7 +13,7 @@ import {
   ToolbarButton,
   ToolbarGroup,
   ToolbarToggle,
-  VIEW_BUTTONS,
+  viewButtons,
   type DocView,
 } from "~/components/Toolbar";
 
@@ -139,7 +139,7 @@ export default function DocNavbar({
       <div className="flex shrink-0 items-center gap-2 border-l border-border px-2">
         <ModeToggle mode={mode.value} onToggle={mode.onToggle} locked={mode.locked} />
         <ToolbarGroup>
-          {VIEW_BUTTONS.map(({ view: v, title: t, Icon }) =>
+          {viewButtons(deck).map(({ view: v, title: t, Icon }) =>
             // Split needs the width for two panes, so a narrow screen drops it.
             v === "split" && !view.allowSplit ? null : (
               <ToolbarToggle

@@ -136,7 +136,6 @@ const CLASS_EXAMPLES: { code: string; note: string }[] = [
 const SHARE_MENU: { name: string; desc: string }[] = [
   { name: "Copy edit link", desc: "Full edit access; the holder can also switch to Suggest." },
   { name: "Copy suggest link", desc: "Locked to Suggest: the holder proposes CriticMarkup changes, never edits directly. Someone who opened a suggest link sees a single Copy link." },
-  { name: "Links open in preview", desc: "A tick-box (documents only): links copied while it is ticked open in the read-only preview view." },
   { name: "Copy public view link", desc: "Decks: a view-only slide show that needs no sign-in." },
   { name: "Open in Google Drive", desc: "Drive files: the file itself in Drive." },
   { name: "Download", desc: "Save the current text, with its comments, as a .md file. In a shared room this is the only way to keep a copy." },
@@ -164,7 +163,7 @@ const FEATURES: { title: string; items: string[] }[] = [
     items: [
       "Edit any Markdown file from Google Drive, like Google Docs for .md / .qmd",
       "Add format: revealjs to the frontmatter and the same file is a slide deck",
-      "Editor, Live (the page as a reader sees it, no markdown showing), Split and Preview views",
+      "Source, Live (the page as a reader sees it, no markdown showing) and Split views, and Deck for a deck",
       "In Live, click a table, card, diagram, picture or slide to open Split at it",
     ],
   },

@@ -5,14 +5,11 @@ import { useDocument } from "~/lib/DocumentContext";
 import { isSlideDeck } from "~/components/SlidesView";
 import { docTitle } from "~/lib/slides-build";
 
-/** Build a share URL on the current document, optionally opening in Preview. */
-export function shareLink(href: string, key: string | null, asPreview: boolean): string {
+/** Build a share URL on the current document: its key and nothing else, so the
+ *  reader opens in the layout they last used on it (Live for a new reader). */
+export function shareLink(href: string, key: string | null): string {
   const url = new URL(href);
-  const params = new URLSearchParams();
-  if (key) params.set("k", key);
-  if (asPreview) params.set("view", "preview");
-  const qs = params.toString();
-  url.search = qs ? `?${qs}` : "";
+  url.search = key ? `?${new URLSearchParams({ k: key })}` : "";
   return url.toString();
 }
 
@@ -55,18 +52,17 @@ export default function ShareButton() {
   const { docId, markdown, threads, frontmatter, role, docKey, suggestKey, drive } = useDocument();
   const [copied, setCopied] = useState<"edit" | "suggest" | null>(null);
   const [copiedView, setCopiedView] = useState(false);
-  const [asPreview, setAsPreview] = useState(false);
   const [combineFragments, setCombineFragments] = useState(true);
   const deck = isSlideDeck(markdown, frontmatter);
   const pdfHref = deck ? deckPdfLink(docId, docKey, combineFragments) : docPdfLink(docId, docKey);
 
   const handleCopy = useCallback(
     async (kind: "edit" | "suggest", key: string | null) => {
-      await navigator.clipboard.writeText(shareLink(window.location.href, key, asPreview));
+      await navigator.clipboard.writeText(shareLink(window.location.href, key));
       setCopied(kind);
       setTimeout(() => setCopied(null), 2000);
     },
-    [asPreview],
+    [],
   );
 
   // A deck's public link goes to the standalone viewer page, which needs no
@@ -112,7 +108,7 @@ export default function ShareButton() {
           align="end"
           sideOffset={4}
         >
-          {deck ? (
+          {deck && (
             <>
               <DropdownMenu.Item
                 onSelect={handleCopyView}
@@ -121,22 +117,6 @@ export default function ShareButton() {
               >
                 {copiedView ? "✓ Copied" : "Copy public view link"}
               </DropdownMenu.Item>
-              <div className="my-1 border-t border-border" />
-            </>
-          ) : (
-            <>
-              <DropdownMenu.CheckboxItem
-                checked={asPreview}
-                onCheckedChange={setAsPreview}
-                onSelect={(e) => e.preventDefault()}
-                title="The links below open in the app's own preview rather than the editor. Readers still pass the file's Drive sharing: they sign in with Google, unless the file is shared with anyone with the link"
-                className="flex w-full cursor-pointer items-center gap-2 px-3 py-1.5 text-left text-sm outline-none data-[highlighted]:bg-border"
-              >
-                <span className="inline-flex h-3.5 w-3.5 items-center justify-center border border-ink">
-                  {asPreview ? "✓" : ""}
-                </span>
-                Links open in preview
-              </DropdownMenu.CheckboxItem>
               <div className="my-1 border-t border-border" />
             </>
           )}

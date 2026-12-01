@@ -28,7 +28,7 @@ import { MERMAID_START, runMermaid } from "./mermaid";
 import { criticSpans, type CriticSpan } from "./critic";
 import { CALLOUT_ALIAS, divFence, isSlideDeck, slideSpans, stripFrontmatter } from "./slides-build";
 import { slideLiveHtml } from "./slide-thumb";
-import { citationSpans, type BibLibrary } from "./citations";
+import { citationSpans, convertCitations, formatReferenceList, type BibLibrary } from "./citations";
 import { bibOf } from "./cm-citations";
 import { hasIcon, renderIcon } from "./icons";
 import {
@@ -1144,6 +1144,31 @@ class BlockWidget extends WidgetType {
   }
 }
 
+/** A document's reference list, after its last line: the works it cites, as
+ *  the Preview pane and the PDF list them. */
+class ReferencesWidget extends WidgetType {
+  constructor(readonly html: string) {
+    super();
+  }
+  eq(other: ReferencesWidget) {
+    return other.html === this.html;
+  }
+  toDOM() {
+    const list = document.createElement("div");
+    list.className = "cm-lp-refs preview";
+    list.innerHTML = this.html;
+    return blockRoot(list);
+  }
+  get estimatedHeight() {
+    return 60 + 30 * (this.html.match(/class="reference"/g)?.length ?? 0);
+  }
+}
+
+/** The reference list for `text`, or "" when it cites nothing the bib holds. */
+function referencesHtml(text: string, bib: BibLibrary | null): string {
+  return bib ? formatReferenceList(convertCitations(text, bib).usedKeys, bib) : "";
+}
+
 /** Lines that draw nothing: frontmatter, a `<style>` block, an HTML comment,
  *  the `---` between two slides. */
 class HiddenWidget extends WidgetType {
@@ -1283,6 +1308,10 @@ function buildBlocks(state: EditorState): BlockState {
       builder.add(b.from, b.to, deco);
       atoms.add(b.from, b.to, deco);
     }
+    // A document ends with its references, as its page does (a deck lists them
+    // on a slide of their own, which the deck build adds).
+    const refs = deck ? "" : referencesHtml(state.doc.toString(), bib);
+    if (refs) builder.add(state.doc.length, state.doc.length, Decoration.widget({ widget: new ReferencesWidget(refs), block: true, side: 1 }));
     return { deck, ranges: blocks.map((b) => ({ from: b.from, to: b.to })), decorations: builder.finish(), atomic: atoms.finish() };
   } catch {
     // A throwing state field takes the editor with it; source is better than nothing.

@@ -18,6 +18,7 @@ import { useSplitDrag } from "~/lib/useSplitDrag";
 import { deckIndexForOffset, deckSlideTarget, offsetForDeckIndex } from "~/lib/slide-cursor";
 import { docFileKey, loadDocSettings, saveDocSettings } from "~/lib/doc-settings";
 import { asCriticView } from "~/lib/critic";
+import { liveThemeCss } from "~/lib/themes";
 import { resolveAssetSrc } from "~/lib/asset-urls";
 import { usePresence } from "~/lib/usePresence";
 import { useFreshAssetToken } from "~/lib/useFreshAssetToken";
@@ -48,7 +49,7 @@ import DocGate from "~/components/DocGate";
 import ShareOnOpen from "~/components/ShareOnOpen";
 import RememberRoom from "~/components/RememberRoom";
 import SlidesView, { isSlideDeck } from "~/components/SlidesView";
-import { VIEW_BUTTONS, type DocView } from "~/components/Toolbar";
+import { viewButtons, viewFor, type DocView } from "~/components/Toolbar";
 import DocNavbar from "~/components/DocNavbar";
 import { deckSlideLayout, fileTitle } from "~/lib/slides-build";
 
@@ -236,6 +237,8 @@ function DocumentLayout({ id, local, initialLive }: { id: string; local: boolean
 
   const title = fileTitle(drive, id);
   const deck = isSlideDeck(markdown, frontmatter);
+  // A document's page is its Live view, so Live wears the document's theme.
+  const liveTheme = useMemo(() => (deck ? "" : liveThemeCss(frontmatter)), [deck, frontmatter]);
   const slidesMode = showPreview && deck;
   // Default split ratio (editor width) when no saved position applies: a slim
   // editor for a deck so the slide preview dominates, a bit wider for a document.
@@ -317,15 +320,19 @@ function DocumentLayout({ id, local, initialLive }: { id: string; local: boolean
     followDeck: followSlide ? () => editorView : undefined,
   };
 
-  // The View is one of four exclusive layouts. It is derived from the preview
-  // toggle, the split ratio and the live flag, and setView drives all three, so
-  // the navbar, keyboard and URL all speak the same four-state language. Live is
+  // The View is one of the exclusive layouts (a deck has four, a document three).
+  // It is derived from the preview toggle, the split ratio and the live flag,
+  // and setView drives all three, so the navbar, keyboard and URL all speak the
+  // same language. Live is
   // an editor-only View with the markdown syntax marks hidden away from the
   // cursor, so it sits between Editor and Split.
   const [livePreview, setLivePreview] = useState(initialLive);
-  const view: DocView = splitOpen ? "split" : showPreview ? "preview" : livePreview ? "live" : "editor";
+  // A document has no preview of its own (its page is Live view), so a preview
+  // asked of one (a saved layout, an old link) shows as Live.
+  const view: DocView = splitOpen ? "split" : slidesMode ? "preview" : livePreview || showPreview ? "live" : "editor";
   const setView = useCallback(
-    (v: DocView) => {
+    (asked: DocView) => {
+      const v = viewFor(asked, deck);
       setLivePreview(v === "live");
       if (v === "preview") {
         setPreview(true);
@@ -338,7 +345,7 @@ function DocumentLayout({ id, local, initialLive }: { id: string; local: boolean
         setEditorPct(100);
       }
     },
-    [setPreview, defaultEditorPct],
+    [setPreview, defaultEditorPct, deck],
   );
 
   // Live view shows no markdown, so a click on a drawn block (a table, a card,
@@ -601,7 +608,7 @@ function DocumentLayout({ id, local, initialLive }: { id: string; local: boolean
   useChords([
     // S toggles the binary edit/suggest mode (a no-op for suggest-only links).
     { key: "s", label: "Switch between editing and suggesting", group: "view", run: toggleMode },
-    ...VIEW_BUTTONS.filter((b) => b.view !== "split" || isDesktop).map((b) => ({
+    ...viewButtons(deck).filter((b) => b.view !== "split" || isDesktop).map((b) => ({
       key: b.chord,
       label: b.label,
       group: "view" as const,
@@ -1019,6 +1026,7 @@ function DocumentLayout({ id, local, initialLive }: { id: string; local: boolean
           {/* The editor/preview split is measured in this box alone, so the
               outline beside it does not offset the divider from the pointer. */}
           <div ref={contentRef} className="flex min-w-0 flex-1 overflow-hidden">
+          {liveTheme && <style>{liveTheme}</style>}
           <main
             ref={mainRef}
             onScroll={handleScroll}
@@ -1031,7 +1039,7 @@ function DocumentLayout({ id, local, initialLive }: { id: string; local: boolean
             }`}
             style={splitOpen ? { width: `${editorPct}%` } : undefined}
           >
-            <div className={`min-h-full ${(splitOpen ? false : showPreview) ? "hidden" : "flex flex-col"}`}>
+            <div className={`min-h-full ${(splitOpen ? false : slidesMode) ? "hidden" : "flex flex-col"}`}>
               <CodeMirrorEditor
                 doc={yjs.doc}
                 awareness={yjs.awareness}
@@ -1053,9 +1061,6 @@ function DocumentLayout({ id, local, initialLive }: { id: string; local: boolean
                 className="flex flex-1 flex-col text-base"
               />
             </div>
-            {/* Full-screen document preview stays inside main (it scrolls with
-                the editor). A deck preview instead renders in the section below. */}
-            {!splitOpen && showPreview && !deck && <Preview />}
           </main>
           {isDesktop && splitOpen && (
             <SplitGutter onMouseDown={startDrag}>

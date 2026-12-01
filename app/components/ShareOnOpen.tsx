@@ -45,7 +45,7 @@ export default function ShareOnOpen() {
     const want = wantedRole(raw);
     const key = role === "edit" ? (want === "edit" ? docKey : suggestKey ?? docKey) : docKey;
     const granted: "edit" | "suggest" = role === "edit" && want === "edit" ? "edit" : "suggest";
-    const href = shareLink(url.toString(), key, false);
+    const href = shareLink(url.toString(), key);
     setKind(granted);
     setLink(href);
 

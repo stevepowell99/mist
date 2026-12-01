@@ -37,7 +37,7 @@ import SlidesView, { isSlideDeck } from "~/components/SlidesView";
 import { deckIndexForOffset } from "~/lib/slide-cursor";
 import PresentLayer from "~/components/PresentLayer";
 import { usePresent } from "~/lib/usePresent";
-import { ToolbarButton, VIEW_BUTTONS } from "~/components/Toolbar";
+import { ToolbarButton, viewButtons, viewFor } from "~/components/Toolbar";
 import DocNavbar from "~/components/DocNavbar";
 import HelpPanel from "~/components/HelpPanel";
 import { SaveBadge } from "~/components/SaveStatus";
@@ -51,6 +51,7 @@ import { parseBib, type BibLibrary } from "~/lib/citations";
 import { extractBibPaths } from "~/lib/slides-build";
 import { useFileSync, type FileSyncBuffer, type RecoveryCopy } from "~/lib/useFileSync";
 import { rawFrontmatter } from "~/lib/thread-serialization";
+import { liveThemeCss } from "~/lib/themes";
 import type { DriveMeta } from "~/shared/types";
 
 /**
@@ -216,6 +217,12 @@ export default function PlainEditor({
    *  editor remains the owner; this is a copy for display, never a second
    *  source of truth. */
   const [text, setText] = useState("");
+  /** A deck is the same document with a different preview: the source is
+   *  markdown either way, and the editor does not change. */
+  const deck = useMemo(() => isSlideDeck(text), [text]);
+  /** The view shown: the one chosen, except that a document has no Deck view
+   *  of its own, so a remembered one shows as Live. */
+  const shown = viewFor(layout, deck);
   /** Where the cursor is, so a deck can show the slide being written. */
   const [cursorOffset, setCursorOffset] = useState(0);
   /** The slide the deck last reported, which is what Present's notes follow. */
@@ -249,6 +256,8 @@ export default function PlainEditor({
   // them (including an absolute or ~ path, the only way to reach a library that
   // is not an ancestor of the file), else walks up the folders for a `.bib`.
   const frontmatter = useMemo(() => rawFrontmatter(text), [text]);
+  // A document's page is its Live view, so Live wears the document's theme.
+  const liveTheme = useMemo(() => (deck ? "" : liveThemeCss(frontmatter)), [deck, frontmatter]);
   useEffect(() => {
     const m = /^\s*lang(?:uage)?:\s*(.+)$/m.exec(frontmatter);
     langRef.current = m ? m[1].trim().replace(/^["']|["']$/g, "") : "en-GB";
@@ -357,19 +366,19 @@ export default function PlainEditor({
   );
 
   useEffect(() => {
-    layoutRef.current = layout;
+    layoutRef.current = shown;
     const v = view.current;
     v?.dispatch({
-      effects: liveOn.current.reconfigure(layout === "live" ? liveLayerHere() : []),
+      effects: liveOn.current.reconfigure(shown === "live" ? liveLayerHere() : []),
     });
     const pos = pendingSource.current;
-    if (v && layout !== "live" && pos !== null) {
+    if (v && shown !== "live" && pos !== null) {
       pendingSource.current = null;
       const at = Math.min(pos, v.state.doc.length);
       v.dispatch({ selection: { anchor: at }, effects: EditorView.scrollIntoView(at, { y: "center" }) });
       v.focus();
     }
-  }, [layout, liveLayerHere]);
+  }, [shown, liveLayerHere]);
 
   /** Replace only the span that differs, so the cursor and the scroll position
    *  survive an outside edit that did not touch the line being worked on. */
@@ -451,9 +460,6 @@ export default function PlainEditor({
   /** Another window has this file, so this one reads nothing and writes nothing. */
   const alreadyOpen = sync.alreadyOpen;
 
-  /** A deck is the same document with a different preview: the source is
-   *  markdown either way, and the editor does not change. */
-  const deck = useMemo(() => isSlideDeck(text), [text]);
   const folderLabel = useMemo(() => folderTrail(fileId), [fileId]);
   const slideProps = {
     markdown: text,
@@ -541,7 +547,7 @@ export default function PlainEditor({
           return next;
         }),
     },
-    ...VIEW_BUTTONS.map((b) => ({ key: b.chord, label: b.label, group: "view" as const, run: () => setLayoutPersist(b.view) })),
+    ...viewButtons(deck).map((b) => ({ key: b.chord, label: b.label, group: "view" as const, run: () => setLayoutPersist(b.view) })),
     ...(deck
       ? [
           {
@@ -807,7 +813,7 @@ export default function PlainEditor({
             setMode(next);
           },
         }}
-        view={{ value: layout, onChange: setLayoutPersist, allowSplit: true }}
+        view={{ value: shown, onChange: setLayoutPersist, allowSplit: true }}
         onPresent={deck ? present.enter : undefined}
         share={
           // A local file has no address to share, so this slot takes it to the
@@ -895,23 +901,24 @@ export default function PlainEditor({
           />
         )}
         <div ref={splitRef} className="flex min-h-0 min-w-0 flex-1">
+          {liveTheme && <style>{liveTheme}</style>}
           <div
             ref={host}
             className={`min-h-0 overflow-auto ${
-              layout === "preview"
+              shown === "preview"
                 ? "hidden"
-                : layout === "split"
+                : shown === "split"
                   ? "flex shrink-0 flex-col"
                   : "flex flex-1 flex-col"
             }`}
-            style={layout === "split" ? { width: `${splitPct}%` } : undefined}
+            style={shown === "split" ? { width: `${splitPct}%` } : undefined}
           />
-          {layout === "split" && !presenting && <SplitGutter onMouseDown={startSplitDrag} />}
+          {shown === "split" && !presenting && <SplitGutter onMouseDown={startSplitDrag} />}
           {/* Live is the editor alone, typeset in place. Only split and preview put a
               second pane beside it. For a deck that pane is the deck itself, and it
               is not mounted while presenting: two decks would both report slides
               and both take the speaker window's steps. */}
-          {(layout === "split" || layout === "preview") && !presenting && (
+          {(shown === "split" || shown === "preview") && !presenting && (
             <div className="min-h-0 min-w-0 flex-1">
               {deck ? (
                 <SlidesView {...slideProps} />
