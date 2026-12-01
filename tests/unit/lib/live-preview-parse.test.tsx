@@ -20,6 +20,13 @@ import { suggestMode } from "~/lib/cm-suggest";
  */
 
 /** Count the block widgets (a rendered table or diagram) the state carries. */
+/** Press an item of the menu a click on a drawn component opens. */
+function chooseFromMenu(view: EditorView, label: string): void {
+  const item = Array.from(view.dom.querySelectorAll(".cm-lp-editmenu button")).find((b) => b.textContent === label);
+  expect(item).toBeTruthy();
+  item!.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+}
+
 function blockWidgets(view: EditorView): number {
   let n = 0;
   for (const src of view.state.facet(EditorView.decorations)) {
@@ -157,6 +164,9 @@ describe("live preview over a deck", () => {
       target.parentElement!.dispatchEvent(
         new MouseEvent("mousedown", { bubbles: true, cancelable: true, clientY }),
       );
+      // The click offers a menu; with no Split to open, its Split item puts the
+      // cursor there.
+      chooseFromMenu(view, "Edit in Split View");
       const head = view.state.selection.main.head;
       const secondParaAt = panelDeck.indexOf("Second para.");
       const closer = panelDeck.indexOf(":::", secondParaAt);
@@ -224,14 +234,17 @@ describe("live view over a document: blocks stay drawn and open Split", () => {
     }
   });
 
-  it("a click on a table, a card or an SVG asks for Split at that block", () => {
+  it("a click on a table, a card or an SVG offers Split at that block", () => {
     const opened: number[] = [];
     const view = mount(doc, doc.indexOf("End"), opened);
     try {
       const cell = Array.from(view.dom.querySelectorAll(".cm-lp-table td")).find((td) => td.textContent === "2")!;
       cell.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+      chooseFromMenu(view, "Edit in Split View");
       view.dom.querySelector(".cm-lp-part .card")!.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, clientY: 0 }));
+      chooseFromMenu(view, "Edit in Split View");
       view.dom.querySelector(".cm-lp-part svg")!.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, clientY: 0 }));
+      chooseFromMenu(view, "Edit in Split View");
       // The table at the cell clicked; the card and the SVG at their first line.
       expect(opened).toEqual([doc.indexOf("2 |"), doc.indexOf("::: {.card}"), doc.indexOf("<svg")]);
       // Live view itself did not move the cursor into the block.
@@ -252,6 +265,7 @@ describe("live view over a document: blocks stay drawn and open Split", () => {
       const part = view.dom.querySelector(".cm-lp-part")!;
       expect(part).toBe(before);
       part.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, clientY: 0 }));
+      chooseFromMenu(view, "Edit in Split View");
       expect(opened).toEqual([view.state.doc.toString().indexOf("::: {.card}")]);
     } finally {
       view.destroy();

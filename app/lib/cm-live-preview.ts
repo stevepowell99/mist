@@ -17,6 +17,7 @@ import {
   Prec,
   RangeSetBuilder,
   type Range,
+  StateEffect,
   StateField,
   Transaction,
   type Text,
@@ -110,10 +111,22 @@ interface Ctx {
   /** The document's BibTeX library, when it has one, for showing a citation as
    *  the reference it stands for. */
   bib?: BibLibrary | null;
-  /** The caret an edit left where it is (`editCaret`), or null: a hidden range
-   *  holding it strictly inside shows as written. */
-  caret?: number | null;
+  /** What shows as written (`shownSource`), or null: a hidden range or block
+   *  overlapping it. */
+  shown?: Shown | null;
 }
+
+/** A stretch of the text Live view shows as written: the caret an edit left
+ *  (`editCaret`, from = to), or a component chosen for Edit here
+ *  (`sourceShown`). */
+export interface Shown {
+  from: number;
+  to: number;
+}
+
+/** Whether [from, to) shows as written: it overlaps the shown stretch, or holds
+ *  the shown caret strictly inside. */
+const isShown = (r: { from: number; to: number }, s: Shown | null | undefined) => !!s && r.from < s.to && r.to > s.from;
 
 /** Whitespace run after `pos`, so `## ` hides whole and the text does not indent. */
 function spacesAfter(ctx: Ctx, pos: number, limit: number): number {
@@ -163,8 +176,9 @@ function crossesCritic(ctx: Ctx, a: number, b: number): boolean {
  * Walk the parsed tree between `from` and `to` and return the ranges to hide,
  * ordered and non-overlapping. Positions are the tree's own, which for the
  * editor are absolute document positions. Nothing here reads the selection: a
- * mark is hidden wherever the cursor is, except for the one caret an edit left
- * inside it (`ctx.caret`), where typing is wanted.
+ * mark is hidden wherever the cursor is, except within what is shown as
+ * written (`ctx.shown`): the caret an edit left inside it, where typing is
+ * wanted, or a component chosen for Edit here.
  */
 function collect(tree: Tree, ctx: Ctx, from: number, to: number): HideRange[] {
   const out: HideRange[] = [];
@@ -474,11 +488,11 @@ function collect(tree: Tree, ctx: Ctx, from: number, to: number): HideRange[] {
     hiddenTo = copy.to;
   }
   // Last, after merging, so a run hidden as one atom shows as one.
-  const caret = ctx.caret;
-  return caret == null ? kept : kept.filter((r) => !(isHiding(r) && r.from < caret && caret < r.to));
+  const shown = ctx.shown;
+  return shown ? kept.filter((r) => !(isHiding(r) && isShown(r, shown))) : kept;
 }
 
-function textCtx(text: string, notes: boolean, bib: BibLibrary | null, caret: number | null = null): Ctx {
+function textCtx(text: string, notes: boolean, bib: BibLibrary | null, shown: Shown | null = null): Ctx {
   const lineStarts = [0];
   for (let i = 0; i < text.length; i++) if (text[i] === "\n") lineStarts.push(i + 1);
   return {
@@ -498,22 +512,22 @@ function textCtx(text: string, notes: boolean, bib: BibLibrary | null, caret: nu
     critic: criticSpans(text),
     notes,
     bib,
-    caret,
+    shown,
   };
 }
 
 /**
  * The hide decision as a pure function: parse `text` and return what Live view
  * hides. Same logic the plugin runs. `inlineComments` keeps a comment's words
- * (the local editor, where the text is the comment's only copy); `caret` is the
- * caret an edit left (`editCaret`).
+ * (the local editor, where the text is the comment's only copy); `shown` is
+ * what shows as written (`shownSource`).
  */
 export function hideRanges(
   text: string,
-  opts: { bib?: BibLibrary | null; inlineComments?: boolean; caret?: number | null } = {},
+  opts: { bib?: BibLibrary | null; inlineComments?: boolean; shown?: Shown | null } = {},
 ): HideRange[] {
   const tree = markdownLanguage.parser.parse(text);
-  return collect(tree, textCtx(text, !opts.inlineComments, opts.bib ?? null, opts.caret ?? null), 0, text.length);
+  return collect(tree, textCtx(text, !opts.inlineComments, opts.bib ?? null, opts.shown ?? null), 0, text.length);
 }
 
 export interface SlidePart {
@@ -731,7 +745,7 @@ export interface LiveBlock {
 export function liveBlocks(
   text: string,
   tree: Tree,
-  caret: number | null = null,
+  shown: Shown | null = null,
 ): { deck: boolean; blocks: LiveBlock[]; boxes: LiveBox[] } {
   const { body } = stripFrontmatter(text);
   const bodyOffset = text.length - body.length;
@@ -826,9 +840,8 @@ export function liveBlocks(
     blocks.push(b);
     lastTo = b.to;
   }
-  // A block holding the caret an edit left inside it shows as written (`editCaret`).
-  const shown = caret == null ? blocks : blocks.filter((b) => !(b.from < caret && caret < b.to));
-  return { deck, blocks: shown, boxes };
+  // A block within what is shown as written is not drawn (`shownSource`).
+  return { deck, blocks: shown ? blocks.filter((b) => !isShown(b, shown)) : blocks, boxes };
 }
 
 /** Where a click on a drawn block, or on a picture, goes: Split, with the
@@ -876,12 +889,13 @@ const bullet = Decoration.replace({ widget: new BulletWidget() });
 
 /** The picture itself, in place of `![alt](src)`. The src is resolved by the
  *  caller (the document's own asset proxy), because this module knows nothing
- *  about Drive or the local sidecar. A click opens Split at the picture. */
+ *  about Drive or the local sidecar. A click offers Edit here or Split View (`offerEdit`). */
 class ImageWidget extends WidgetType {
   constructor(
     readonly src: string,
     readonly alt: string,
     readonly from: number,
+    readonly length: number,
   ) {
     super();
   }
@@ -912,7 +926,8 @@ class ImageWidget extends WidgetType {
     wrap.appendChild(img);
     wrap.addEventListener("mousedown", (e) => {
       e.preventDefault();
-      openAt(view, widgetPos(view, wrap, this.from));
+      const from = widgetPos(view, wrap, this.from);
+      offerEdit(view, e, { from, to: from + this.length }, from);
     });
     return wrap;
   }
@@ -1037,7 +1052,7 @@ function decorationFor(r: HideRange, resolveSrc: (src: string) => string): Decor
   if ("note" in s) return note;
   if ("icon" in s) return Decoration.replace({ widget: new IconWidget(s.icon) });
   if ("text" in s) return Decoration.replace({ widget: new TextWidget(s.text.value, s.text.cls) });
-  return Decoration.replace({ widget: new ImageWidget(resolveSrc(s.image.src), s.image.alt, r.from) });
+  return Decoration.replace({ widget: new ImageWidget(resolveSrc(s.image.src), s.image.alt, r.from, r.to - r.from) });
 }
 
 /** Only what actually hides text is atomic: the caret must step over a hidden
@@ -1069,7 +1084,7 @@ function stateCtx(state: EditorState): Ctx {
     critic: docCritic(state.doc),
     notes: state.facet(notesFacet),
     bib: bibOf(state),
-    caret: editCaret(state),
+    shown: shownSource(state),
   };
 }
 
@@ -1100,6 +1115,114 @@ const caretPlaced = StateField.define<boolean>({
 export function editCaret(state: EditorState): number | null {
   return state.field(caretPlaced, false) ? state.selection.main.head : null;
 }
+
+/** Edit here on a component (`showHere`), or null to draw it again. */
+const showSourceEffect = StateEffect.define<Shown | null>();
+
+/**
+ * The component a person chose to edit here (Steve, 1 December 2026): its
+ * markdown shows as written, in place, while the caret stays inside it, and
+ * is drawn again once the caret leaves. Maps through edits, so typing at its
+ * end keeps it shown.
+ */
+const sourceShown = StateField.define<Shown | null>({
+  create: () => null,
+  update(value, tr) {
+    for (const e of tr.effects) if (e.is(showSourceEffect)) return e.value;
+    if (!value) return null;
+    const next = tr.docChanged ? { from: tr.changes.mapPos(value.from, -1), to: tr.changes.mapPos(value.to, 1) } : value;
+    const head = tr.state.selection.main.head;
+    return head >= next.from && head <= next.to ? next : null;
+  },
+});
+
+/** What Live view shows as written: a component chosen for Edit here, else
+ *  the caret an edit left (`editCaret`), else null. */
+export function shownSource(state: EditorState): Shown | null {
+  const here = state.field(sourceShown, false);
+  if (here) return here;
+  const caret = editCaret(state);
+  return caret == null ? null : { from: caret, to: caret };
+}
+
+const sameShown = (a: Shown | null, b: Shown | null) => a === b || (!!a && !!b && a.from === b.from && a.to === b.to);
+
+/** Show [from, to] as written, in place, with the caret at `at`, or a selection
+ *  from `at` to `head` (Edit here). */
+export function showHere(view: EditorView, range: Shown, at: number, head = at): void {
+  const clamp = (p: number) => Math.min(Math.max(p, range.from), range.to);
+  view.dispatch({
+    effects: showSourceEffect.of(range),
+    selection: { anchor: clamp(at), head: clamp(head) },
+    annotations: placed.of(true),
+    scrollIntoView: true,
+  });
+  view.focus();
+}
+
+/**
+ * The menu a click on a drawn component offers (Steve, 1 December 2026): Edit
+ * here, which shows its markdown in place (`showHere`), or Edit in Split View
+ * (`openAt`). At the pointer, as a context menu is; a click elsewhere, a key,
+ * a scroll or an edit closes it. Where the text cannot be edited (Final or
+ * Original), the click goes straight to Split as before.
+ */
+const editMenus = new WeakMap<EditorView, () => void>();
+
+function closeEditMenu(view: EditorView) {
+  editMenus.get(view)?.();
+}
+
+function offerEdit(view: EditorView, e: MouseEvent, range: Shown, at: number): void {
+  closeEditMenu(view);
+  if (!view.state.facet(EditorView.editable)) {
+    openAt(view, at);
+    return;
+  }
+  const menu = document.createElement("div");
+  menu.className = "cm-sel-toolbar cm-lp-editmenu";
+  menu.setAttribute("role", "menu");
+  const close = () => {
+    menu.remove();
+    document.removeEventListener("mousedown", onDown, true);
+    document.removeEventListener("keydown", onKey, true);
+    view.scrollDOM.removeEventListener("scroll", close);
+    if (editMenus.get(view) === close) editMenus.delete(view);
+  };
+  const onDown = (ev: MouseEvent) => {
+    if (!menu.contains(ev.target as Node)) close();
+  };
+  const onKey = () => close();
+  const item = (label: string, run: () => void) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "cm-sel-btn";
+    b.setAttribute("role", "menuitem");
+    b.textContent = label;
+    b.addEventListener("mousedown", (ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      close();
+      run();
+    });
+    menu.appendChild(b);
+  };
+  item("Edit here", () => showHere(view, range, at));
+  item("Edit in Split View", () => openAt(view, at));
+  const box = view.dom.getBoundingClientRect();
+  menu.style.left = `${Math.max(0, Math.min(e.clientX - box.left, box.width - 220))}px`;
+  menu.style.top = `${e.clientY - box.top + 6}px`;
+  view.dom.appendChild(menu);
+  document.addEventListener("mousedown", onDown, true);
+  document.addEventListener("keydown", onKey, true);
+  view.scrollDOM.addEventListener("scroll", close, { passive: true });
+  editMenus.set(view, close);
+}
+
+/** An edit, or the caret moving, closes the menu. */
+const editMenuCloser = EditorView.updateListener.of((u) => {
+  if (u.docChanged || u.selectionSet) closeEditMenu(u.view);
+});
 
 interface Built {
   /** Everything painted. */
@@ -1185,7 +1308,7 @@ const livePlugin = (resolveSrc: (src: string) => string) =>
           u.viewportChanged ||
           tree !== this.tree ||
           bibOf(u.state) !== bibOf(u.startState) ||
-          editCaret(u.state) !== editCaret(u.startState)
+          !sameShown(shownSource(u.state), shownSource(u.startState))
         ) {
           this.built = build(u.view, resolveSrc);
           this.tree = tree;
@@ -1271,7 +1394,8 @@ class BlockWidget extends WidgetType {
     root.addEventListener("mousedown", (e) => {
       e.preventDefault();
       const start = widgetPos(view, root, this.from);
-      openAt(view, this.kind === "table" ? tableClickPos(view, start, e.target) : start);
+      const at = this.kind === "table" ? tableClickPos(view, start, e.target) : start;
+      offerEdit(view, e, { from: start, to: start + this.source.length }, at);
     });
     return root;
   }
@@ -1361,7 +1485,7 @@ class SlideWidget extends WidgetType {
     root.addEventListener("mousedown", (e) => {
       e.preventDefault();
       const from = widgetPos(view, root, this.from);
-      openAt(view, slideClickPos(wrap, e.clientY, from, this.source.length));
+      offerEdit(view, e, { from, to: from + this.source.length }, slideClickPos(wrap, e.clientY, from, this.source.length));
     });
     return root;
   }
@@ -1438,7 +1562,7 @@ interface BlockState {
 
 function buildBlocks(state: EditorState): BlockState {
   try {
-    const { deck, blocks, boxes } = liveBlocks(state.doc.toString(), syntaxTree(state), editCaret(state));
+    const { deck, blocks, boxes } = liveBlocks(state.doc.toString(), syntaxTree(state), shownSource(state));
     const bib = bibOf(state);
     const all: Range<Decoration>[] = [];
     const atoms = new RangeSetBuilder<Decoration>();
@@ -1475,8 +1599,8 @@ function buildBlocks(state: EditorState): BlockState {
  * on a new syntax tree as well as a new document, which is what catches the
  * background parse finishing (see `livePlugin`); and when the bib lands, so a
  * drawn slide's citations show as references. Nothing here reads the
- * selection: a block stays drawn wherever the cursor is, except one holding the
- * caret an edit left inside it (`editCaret`).
+ * selection: a block stays drawn wherever the cursor is, except within what is
+ * shown as written (`shownSource`).
  */
 const blockField = StateField.define<BlockState>({
   create: (state) => buildBlocks(state),
@@ -1485,7 +1609,7 @@ const blockField = StateField.define<BlockState>({
       !tr.docChanged &&
       syntaxTree(tr.startState) === syntaxTree(tr.state) &&
       bibOf(tr.startState) === bibOf(tr.state) &&
-      editCaret(tr.startState) === editCaret(tr.state)
+      sameShown(shownSource(tr.startState), shownSource(tr.state))
     ) {
       return value;
     }
@@ -1494,8 +1618,9 @@ const blockField = StateField.define<BlockState>({
   provide: (f) => [
     EditorView.decorations.from(f, (v) => v.decorations),
     EditorView.atomicRanges.of((view) => view.state.field(f).atomic),
-    // A deck in Live view is all drawn slides, with no prose to type into.
-    EditorState.readOnly.from(f, (v) => v.deck),
+    // A deck in Live view is all drawn slides, with no prose to type into,
+    // except a slide chosen for Edit here.
+    EditorState.readOnly.compute([f, sourceShown], (s) => s.field(f).deck && !s.field(sourceShown)),
   ],
 });
 
@@ -1678,8 +1803,9 @@ const liveCopy = EditorView.clipboardOutputFilter.of((text, state) => {
 
 /**
  * A link under the caret shows its address above it, to follow in a new tab or
- * to edit, which opens Split at the address: Live view never shows a URL in the
- * text, so this is where it is read.
+ * to edit, which shows the link as written in place with its address selected
+ * (`showHere`): Live view never shows a URL in the text otherwise, so this is
+ * where it is read.
  */
 function linkTooltip(state: EditorState): Tooltip | null {
   const sel = state.selection.main;
@@ -1702,7 +1828,8 @@ function linkTooltip(state: EditorState): Tooltip | null {
       edit.textContent = "Edit link";
       edit.addEventListener("mousedown", (e) => {
         e.preventDefault();
-        openAt(view, link.urlFrom);
+        const start = link.urlFrom + (view.state.sliceDoc(link.urlFrom, link.urlFrom + 1) === "<" ? 1 : 0);
+        showHere(view, { from: link.from, to: link.to }, start, start + link.url.length);
       });
       dom.appendChild(a);
       dom.appendChild(edit);
@@ -1721,8 +1848,9 @@ const linkTipField = StateField.define<Tooltip | null>({
  * The Live view extension.
  *  - `resolveSrc` turns an image's markdown src into a loadable URL (the
  *    document's asset proxy); it must not throw.
- *  - `openSource` opens Split with the editor's cursor at a position: where a
- *    click on a drawn block or a picture goes, and the link popover's Edit.
+ *  - `openSource` opens Split with the editor's cursor at a position: the
+ *    Edit in Split View of the menu a click on a drawn block or a picture
+ *    offers.
  *  - `inlineComments` keeps a comment's words in the text (the local editor,
  *    where the text is the comment's only copy) rather than showing a marker.
  *  - `getMode` is the live edit/suggest mode, read at key-press time.
@@ -1741,8 +1869,10 @@ export const livePreview = (
   const plugin = livePlugin(opts.resolveSrc ?? ((s) => s));
   return [
     caretPlaced,
+    sourceShown,
     plugin,
     blockField,
+    editMenuCloser,
     notesFacet.of(!opts.inlineComments),
     ...(opts.openSource ? [openSourceFacet.of(opts.openSource)] : []),
     ...(opts.getMode ? [modeFacet.of(opts.getMode)] : []),

@@ -164,7 +164,7 @@ const FEATURES: { title: string; items: string[] }[] = [
       "Edit any Markdown file from Google Drive, like Google Docs for .md / .qmd",
       "Add format: revealjs to the frontmatter and the same file is a slide deck",
       "Source, Live (the page as a reader sees it, no markdown showing) and Split views, and Deck for a deck",
-      "In Live, click a table, card, diagram, picture or slide to open Split at it",
+      "In Live, click a table, card, diagram, picture or slide to edit it here or in Split View",
     ],
   },
   {

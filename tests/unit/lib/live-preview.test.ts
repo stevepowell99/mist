@@ -2,6 +2,9 @@ import { describe, it, expect } from "vitest";
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { EditorState } from "@codemirror/state";
 import { editCaret, hideRanges, liveBlocks, livePreview } from "~/lib/cm-live-preview";
+
+/** The caret an edit left at `pos`, as the shown stretch. */
+const at = (pos: number) => ({ from: pos, to: pos });
 import { parseBib } from "~/lib/citations";
 
 /** The text each range hidden with nothing in its place covers, which is
@@ -183,16 +186,16 @@ describe("live view hides CriticMarkup delimiters", () => {
     // The toolbar's Insert leaves `{++++}` with the caret between the marks.
     const insert = "An {++++} insert and {++kept++} word.\n";
     expect(hidden(insert)).toEqual(["{++++}", "{++", "++}"]);
-    expect(hidden(insert, { caret: 6 })).toEqual(["{++", "++}"]);
+    expect(hidden(insert, { shown: at(6) })).toEqual(["{++", "++}"]);
     // `/span` leaves the caret in the attributes, after the bare dot.
     const span = "A [word]{.hl .} here.\n";
     expect(hidden(span)).toEqual(["[", "]{.hl .}"]);
-    expect(hidden(span, { caret: 14 })).toEqual(["["]);
+    expect(hidden(span, { shown: at(14) })).toEqual(["["]);
     // At a hidden run's edge the caret is outside it, and nothing shows.
-    expect(hidden(span, { caret: 15 })).toEqual(["[", "]{.hl .}"]);
+    expect(hidden(span, { shown: at(15) })).toEqual(["[", "]{.hl .}"]);
     // `/image` leaves the caret in the address: the markup shows, not the picture.
     const picture = "See ![alt](pic.png) now.\n";
-    const drawn = (caret: number | null) => hideRanges(picture, { caret }).some((r) => !!r.show && "image" in r.show);
+    const drawn = (caret: number | null) => hideRanges(picture, { shown: caret == null ? null : at(caret) }).some((r) => !!r.show && "image" in r.show);
     expect(drawn(null)).toBe(true);
     expect(drawn(11)).toBe(false);
   });
@@ -270,12 +273,12 @@ describe("live view draws the blocks", () => {
     // `/panel` leaves the caret after the bare dot in the fence, to pick a colour.
     const panel = "::: {.panel .}\n\ncontent\n\n:::\n";
     expect(liveBlocks(panel, parse(panel)).blocks.map((b) => panel.slice(b.from, b.to))).toEqual(["::: {.panel .}", ":::"]);
-    expect(liveBlocks(panel, parse(panel), 13).blocks.map((b) => panel.slice(b.from, b.to))).toEqual([":::"]);
+    expect(liveBlocks(panel, parse(panel), at(13)).blocks.map((b) => panel.slice(b.from, b.to))).toEqual([":::"]);
     // A snippet's field inside a drawn div: the div shows as written.
     const cards = "::: {.cards}\n- a\n:::\n";
-    expect(liveBlocks(cards, parse(cards), 15).blocks).toEqual([]);
+    expect(liveBlocks(cards, parse(cards), at(15)).blocks).toEqual([]);
     // At the block's edge the caret is outside it, and the div stays drawn.
-    expect(liveBlocks(cards, parse(cards), 0).blocks).toHaveLength(1);
+    expect(liveBlocks(cards, parse(cards), at(0)).blocks).toHaveLength(1);
   });
 
   it("hides frontmatter, style blocks, HTML comments and the Garden's callout markers", () => {
@@ -329,3 +332,18 @@ describe("Enter at a span's edge in Live view", () => {
     expect(after.selection.main.head).toBe(doc.indexOf("\n") + 1);
   });
 });
+
+describe("Edit here: a component shown as written in place", () => {
+  const table = "Intro.\n\n| A | B |\n|---|---|\n| **x** | y |\n\nAfter.\n";
+  const tableFrom = table.indexOf("| A");
+  const tableTo = table.indexOf("\n\nAfter");
+
+  it("draws the component again only outside the stretch shown", () => {
+    const tree = markdownLanguage.parser.parse(table);
+    expect(liveBlocks(table, tree).blocks.map((b) => b.kind)).toEqual(["table"]);
+    expect(liveBlocks(table, tree, { from: tableFrom, to: tableTo }).blocks).toEqual([]);
+    // Its cells' marks show too, as written.
+    expect(hideRanges(table, { shown: { from: tableFrom, to: tableTo } }).filter((r) => !r.show)).toEqual([]);
+  });
+});
+

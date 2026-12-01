@@ -766,6 +766,11 @@ body {
   background: var(--color-chartreuse) !important;
   color: #1a1a1a !important;
 }
+/* The menu a click on a drawn component offers (`offerEdit`), at the pointer. */
+.cm-lp-editmenu {
+  position: absolute;
+  z-index: 30;
+}
 /* The Link button's address box, in the bar's place. */
 .cm-sel-toolbar input.cm-sel-input {
   width: 22rem;
