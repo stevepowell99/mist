@@ -2,7 +2,8 @@ import { useState, useEffect, useCallback } from "react";
 
 export type Theme = "light" | "dark" | "auto";
 
-const STORAGE_KEY = "mist-theme";
+/** Where the chosen theme is kept; `root.tsx` reads it before the page paints. */
+export const STORAGE_KEY = "mist-theme";
 
 /** The app's theme until someone chooses another: the operating system's
  *  light or dark (Steve, 1 December 2026). `root.tsx` applies the same default

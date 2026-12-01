@@ -10,6 +10,7 @@ import {
 
 import type { Route } from "./+types/root";
 import Fathom from "~/components/Fathom";
+import { DEFAULT_THEME, STORAGE_KEY } from "~/lib/useTheme";
 import "./app.css";
 // The house framework's CORE rules are scoped to :is(.reveal, .preview), so this
 // import styles the document preview with the same composable grammar the slide
@@ -29,12 +30,12 @@ export const links: Route.LinksFunction = () => [
   },
 ];
 
-// The stored theme, else the system's (`DEFAULT_THEME` in useTheme.ts), before the page paints.
-const themeScript = `(function(){var t='auto';try{t=localStorage.getItem('mist-theme')||t}catch(e){}document.documentElement.setAttribute('data-theme',t)})()`;
+// The stored theme, else the default, before the page paints.
+const themeScript = `(function(){var t=${JSON.stringify(DEFAULT_THEME)};try{t=localStorage.getItem(${JSON.stringify(STORAGE_KEY)})||t}catch(e){}document.documentElement.setAttribute('data-theme',t)})()`;
 
 export function Layout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" data-theme="auto">
+    <html lang="en" data-theme={DEFAULT_THEME}>
       <head>
         <meta charSet="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1" />
