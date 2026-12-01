@@ -45,6 +45,12 @@ function powershell(command) {
   }).trim();
 }
 
+/** Parse PowerShell's compressed JSON. A command line can carry a raw control
+ *  character that Windows PowerShell does not escape (one broke the deploy's
+ *  refresh on 1 December 2026), and compressed JSON has no whitespace between
+ *  tokens, so each becomes a space. */
+const parsePsJson = (out) => JSON.parse(out.replace(/[\u0000-\u001f]/g, " "));
+
 /** The processes listening on gmist's two ports, with their command lines and parents.
  *  The trailing `exit 0` matters: Windows PowerShell exits 1 when
  *  Get-NetTCPConnection matches nothing, SilentlyContinue or not. */
@@ -57,7 +63,7 @@ function listeners() {
       ` ConvertTo-Json -Compress; exit 0`,
   );
   if (!out) return [];
-  const parsed = JSON.parse(out);
+  const parsed = parsePsJson(out);
   return Array.isArray(parsed) ? parsed : [parsed];
 }
 
@@ -66,7 +72,7 @@ function processTable() {
   const out = powershell(
     "Get-CimInstance Win32_Process | Select-Object ProcessId, ParentProcessId, CommandLine | ConvertTo-Json -Compress",
   );
-  return new Map(JSON.parse(out).map((p) => [p.ProcessId, { parent: p.ParentProcessId, cmd: p.CommandLine ?? "" }]));
+  return new Map(parsePsJson(out).map((p) => [p.ProcessId, { parent: p.ParentProcessId, cmd: p.CommandLine ?? "" }]));
 }
 
 function taskState() {
