@@ -12,7 +12,7 @@ gmist began as a fork of [inanimate-tech/mist](https://github.com/inanimate-tech
 
 - Any `.md`/`.qmd` in Drive is a document; add `format: revealjs` (or `slides`) to the frontmatter and the same file is a slide deck.
 - Four views, per viewer: Editor (the markdown source), Live (the page as a reader sees it, with no markdown showing), Split (source and rendered preview side by side) and Preview.
-- Live view edits prose in place, suggestions and comments shown by their styling alone; a click on a table, card, diagram, picture or slide opens Split with the cursor at it, and a link's address shows above it, with Edit opening Split at the address.
+- Live view edits prose in place, suggestions and comments shown by their styling alone; a click on a table, card, diagram, picture or slide opens Split with the cursor at it, with a notice that takes you back to Live, and a link's address shows above it, with Edit opening Split at the address.
 - A document or deck reads the same whether opened in gmist, Obsidian or a plain editor.
 
 ### Editing

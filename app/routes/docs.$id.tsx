@@ -51,6 +51,7 @@ import RememberRoom from "~/components/RememberRoom";
 import SlidesView, { isSlideDeck } from "~/components/SlidesView";
 import { viewButtons, viewFor, type DocView } from "~/components/Toolbar";
 import DocNavbar from "~/components/DocNavbar";
+import BackToLive from "~/components/BackToLive";
 import { deckSlideLayout, fileTitle } from "~/lib/slides-build";
 
 // useLayoutEffect on the client (so scroll is restored before paint, no flash),
@@ -340,8 +341,11 @@ function DocumentLayout({ id, local, initialLive }: { id: string; local: boolean
   // A document has no preview of its own (its page is Live view), so a preview
   // asked of one (a saved layout, an old link) shows as Live.
   const view: DocView = splitOpen ? "split" : slidesMode ? "preview" : livePreview || showPreview ? "live" : "editor";
+  // The view a click in Live opened, while it stays open (`BackToLive`).
+  const [liveReturn, setLiveReturn] = useState<DocView | null>(null);
   const setView = useCallback(
     (asked: DocView) => {
+      setLiveReturn(null);
       const v = viewFor(asked, deck);
       setLivePreview(v === "live");
       if (v === "preview") {
@@ -361,7 +365,11 @@ function DocumentLayout({ id, local, initialLive }: { id: string; local: boolean
   // Live view shows no markdown, so a click on a drawn block (a table, a card,
   // a diagram) asks for its source: Split where there is one, the Editor View on
   // a phone. The editor puts its cursor at the block once Live view is off.
-  const openSourceView = useCallback(() => setView(isDesktop ? "split" : "editor"), [setView, isDesktop]);
+  const openSourceView = useCallback(() => {
+    const to = isDesktop ? "split" : "editor";
+    setView(to);
+    setLiveReturn(to);
+  }, [setView, isDesktop]);
 
   // Nudge the split ratio by `delta` percent (editor width). Opens the split
   // from a baseline of 50 if it is not open yet, so the resize keys also enter
@@ -1203,6 +1211,9 @@ function DocumentLayout({ id, local, initialLive }: { id: string; local: boolean
       <NamePrompt />
       <HelpPanel />
       <LibraryGallery />
+      {liveReturn === view && !presentMode.presenting && (
+        <BackToLive split={view === "split"} onBack={() => setView("live")} onClose={() => setLiveReturn(null)} />
+      )}
     </div>
   );
 }

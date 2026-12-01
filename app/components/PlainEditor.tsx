@@ -53,6 +53,7 @@ import { extractBibPaths } from "~/lib/slides-build";
 import { useFileSync, type FileSyncBuffer, type RecoveryCopy } from "~/lib/useFileSync";
 import { rawFrontmatter } from "~/lib/thread-serialization";
 import { liveThemeCss } from "~/lib/themes";
+import BackToLive from "~/components/BackToLive";
 import type { DocMode, DriveMeta } from "~/shared/types";
 
 /**
@@ -167,9 +168,12 @@ export default function PlainEditor({
   const [layout, setLayout] = useState<View>("live");
   /** Set the view AND remember it. One place, so the header pills and the
    *  Ctrl/Cmd+Alt+1..4 chords cannot persist differently. */
+  /** The view a click in Live opened, while it stays open (`BackToLive`). */
+  const [liveReturn, setLiveReturn] = useState<View | null>(null);
   const setLayoutPersist = useCallback((v: View) => {
     remember(VIEW_KEY, v);
     setLayout(v);
+    setLiveReturn(null);
   }, []);
   /** The same value, readable at the moment the editor is built. The editor is
    *  created after a fetch, so the remembered view has long since been restored
@@ -373,6 +377,7 @@ export default function PlainEditor({
     (pos: number) => {
       pendingSource.current = pos;
       setLayoutPersist("split");
+      setLiveReturn("split");
     },
     [setLayoutPersist],
   );
@@ -957,6 +962,9 @@ export default function PlainEditor({
           </div>
         )}
       </div>
+      {liveReturn === shown && !presenting && (
+        <BackToLive split onBack={() => setLayoutPersist("live")} onClose={() => setLiveReturn(null)} />
+      )}
       {commentAt && (
         <CommentBox
           x={commentAt.x}
