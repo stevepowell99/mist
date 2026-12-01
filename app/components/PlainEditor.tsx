@@ -54,7 +54,7 @@ import { useFileSync, type FileSyncBuffer, type RecoveryCopy } from "~/lib/useFi
 import { rawFrontmatter } from "~/lib/thread-serialization";
 import { liveThemeCss } from "~/lib/themes";
 import BackToLive from "~/components/BackToLive";
-import { outlineFits, outlineOpensUnasked, rememberOutline } from "~/lib/outline-open";
+import { useOutlineOpen } from "~/lib/outline-open";
 import type { DocMode, DriveMeta } from "~/shared/types";
 
 /**
@@ -189,7 +189,6 @@ export default function PlainEditor({
     const t = setTimeout(() => remember(SPLIT_KEY, String(Math.round(splitPct))), 300);
     return () => clearTimeout(t);
   }, [splitPct]);
-  const [outlineOpen, setOutlineOpen] = useState(false);
   const [reviewOpen, setReviewOpen] = useState(false);
   const [helperOpen, setHelperOpen] = useState(false);
   const toggleHelper = useCallback(
@@ -236,23 +235,7 @@ export default function PlainEditor({
   /** The view shown: the one chosen, except that a document has no Deck view
    *  of its own, so a remembered one shows as Live. */
   const shown = viewFor(layout, deck);
-  // The outline opens by itself as in the room editor (`outline-open.ts`).
-  // Decided once, when the text first arrives.
-  const outlineDecided = useRef(false);
-  useEffect(() => {
-    if (outlineDecided.current || !text) return;
-    outlineDecided.current = true;
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- decided once, on text that arrives after mount.
-    if (outlineOpensUnasked(text, deck, outlineFits())) setOutlineOpen(true);
-  }, [text, deck]);
-  const toggleOutline = useCallback(
-    () =>
-      setOutlineOpen((v) => {
-        rememberOutline(deck, !v);
-        return !v;
-      }),
-    [deck],
-  );
+  const { open: outlineOpen, setOpen: setOutlineOpen, toggle: toggleOutline } = useOutlineOpen(text, deck);
   const suggests = useMemo(() => hasSuggestion(text), [text]);
   const reading = readingView(criticView, suggests);
   const readingRef = useRef<CriticView>("suggestions");

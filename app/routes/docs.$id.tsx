@@ -50,7 +50,7 @@ import SlidesView, { isSlideDeck } from "~/components/SlidesView";
 import { viewButtons, viewFor, type DocView } from "~/components/Toolbar";
 import DocNavbar from "~/components/DocNavbar";
 import BackToLive from "~/components/BackToLive";
-import { outlineFits, outlineOpensUnasked, rememberOutline } from "~/lib/outline-open";
+import { useOutlineOpen } from "~/lib/outline-open";
 import { deckSlideLayout, fileTitle } from "~/lib/slides-build";
 
 // useLayoutEffect on the client (so scroll is restored before paint, no flash),
@@ -258,21 +258,7 @@ function DocumentLayout({ id, local, initialLive }: { id: string; local: boolean
   // left and a live preview on the right. editorPct is the editor's width; at
   // 100 there is no split. Mobile keeps the full-swap Preview toggle.
   const [isDesktop, setIsDesktop] = useState(false);
-  const [outlineOpen, setOutlineOpen] = useState(false);
-  // The outline opens by itself as in the local editor (`outline-open.ts`).
-  // Decided once, when the text first arrives.
-  const outlineDecided = useRef(false);
-  useEffect(() => {
-    if (outlineDecided.current || !markdown) return;
-    outlineDecided.current = true;
-    if (outlineOpensUnasked(markdown, deck, outlineFits())) setOutlineOpen(true);
-  }, [markdown, deck]);
-  const toggleOutline = useCallback(() => {
-    setOutlineOpen((v) => {
-      rememberOutline(deck, !v);
-      return !v;
-    });
-  }, [deck]);
+  const { open: outlineOpen, setOpen: setOutlineOpen, toggle: toggleOutline } = useOutlineOpen(markdown, deck);
   // Present mode: the deck fills the window, chrome hidden, and the notes get a
   // floating window of their own (usePresent, shared with the local editor).
   const presentMode = usePresent(deck);

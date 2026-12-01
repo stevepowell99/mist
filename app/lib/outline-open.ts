@@ -2,6 +2,7 @@
  * When the outline opens by itself: a document's headings, or a deck's slide
  * list, beside the editor. One rule for both editors and both kinds of file.
  */
+import { useCallback, useEffect, useRef, useState } from "react";
 import { remember, remembered } from "~/lib/remembered";
 import { extractOutlineFromText } from "~/lib/outline";
 
@@ -33,4 +34,30 @@ export function rememberOutline(deck: boolean, open: boolean): void {
 /** Wide enough for the outline column beside the editor. */
 export function outlineFits(): boolean {
   return typeof window !== "undefined" && window.matchMedia("(min-width: 1024px)").matches;
+}
+
+/**
+ * The outline's open state for an editor: opened by itself, or not, once the
+ * file's text first arrives, and the reader's own toggle remembered. `setOpen`
+ * is for the moments that must not be remembered: a peek on hover, and the
+ * slide list over a deck being presented.
+ */
+export function useOutlineOpen(text: string, deck: boolean) {
+  const [open, setOpen] = useState(false);
+  const decided = useRef(false);
+  useEffect(() => {
+    if (decided.current || !text) return;
+    decided.current = true;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- decided once, on text that arrives after mount.
+    if (outlineOpensUnasked(text, deck, outlineFits())) setOpen(true);
+  }, [text, deck]);
+  const toggle = useCallback(
+    () =>
+      setOpen((v) => {
+        rememberOutline(deck, !v);
+        return !v;
+      }),
+    [deck],
+  );
+  return { open, setOpen, toggle };
 }
