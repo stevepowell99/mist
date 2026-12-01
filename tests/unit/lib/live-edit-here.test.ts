@@ -58,6 +58,15 @@ describe("Edit here", () => {
     expect(shownSource(view.state)).toBeNull();
   });
 
+  it("edits the shown markdown as plain text: typing over a link's address replaces it", () => {
+    const doc = "See [the site](https://example.com) now.\n";
+    const view = open(doc);
+    const url = doc.indexOf("https");
+    showHere(view, { from: doc.indexOf("["), to: doc.indexOf(" now") }, url, url + "https://example.com".length);
+    view.dispatch({ ...view.state.replaceSelection("https://causalmap.app"), userEvent: "input.type" });
+    expect(view.state.doc.toString()).toBe("See [the site](https://causalmap.app) now.\n");
+  });
+
   it("lets a deck's slide be typed into while it is shown", () => {
     const deck = "---\nformat: revealjs\n---\n\n## One\n\nText\n\n---\n\n## Two\n\nMore\n";
     const view = open(deck);

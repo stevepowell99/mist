@@ -1145,6 +1145,12 @@ export function shownSource(state: EditorState): Shown | null {
   return caret == null ? null : { from: caret, to: caret };
 }
 
+/** Whether [from, to] lies inside a component chosen for Edit here. */
+function withinEditHere(state: EditorState, from: number, to: number): boolean {
+  const here = state.field(sourceShown, false);
+  return !!here && from >= here.from && to <= here.to;
+}
+
 const sameShown = (a: Shown | null, b: Shown | null) => a === b || (!!a && !!b && a.from === b.from && a.to === b.to);
 
 /** Show [from, to] as written, in place, with the caret at `at`, or a selection
@@ -1741,6 +1747,9 @@ const liveFilter = Prec.low(
       if (changes.length !== 1) return tr;
       const { from, to, insert } = changes[0];
       const state = tr.startState;
+      // Inside a component chosen for Edit here the markdown shows as written
+      // and is edited as plain text: these rules are for marks that are hidden.
+      if (withinEditHere(state, from, to)) return tr;
       const m = modelAround(state, from, to);
       // A line break never lands inside a span's hidden marks (`breakOutside`).
       const at = from === to && insert.includes("\n") ? breakOutside(m, syntaxTree(state), from) : from;
@@ -1794,6 +1803,8 @@ const liveCopy = EditorView.clipboardOutputFilter.of((text, state) => {
   const ranges = state.selection.ranges.filter((r) => !r.empty);
   if (ranges.length !== 1) return text;
   const r = ranges[0];
+  // Markdown shown as written for Edit here is copied as written.
+  if (withinEditHere(state, r.from, r.to)) return text;
   try {
     return copyText(state.doc.toString(), syntaxTree(state), r.from, r.to);
   } catch {
