@@ -218,6 +218,34 @@ describe("live view draws the blocks", () => {
     ]);
   });
 
+  it("edits a box of prose in place: its fences hidden, its lines painted as the box", () => {
+    const text = "Intro.\n\n::: {.panel .yellow .light}\n**Note** this.\n\n- a point\n:::\n\nAfter.\n";
+    expect(blocks(text)).toEqual([
+      ["hide", "::: {.panel .yellow .light}"],
+      ["hide", ":::"],
+    ]);
+    const { boxes } = liveBlocks(text, markdownLanguage.parser.parse(text));
+    expect(boxes).toHaveLength(1);
+    expect(boxes[0].lines.map((l) => text.slice(l.from, text.indexOf("\n", l.from)))).toEqual(["**Note** this.", "", "- a point"]);
+    expect(boxes[0].lines.map((l) => l.cls)).toEqual([
+      "cm-lp-box cm-lp-box-bar cm-lp-box-first",
+      "cm-lp-box cm-lp-box-bar",
+      "cm-lp-box cm-lp-box-bar cm-lp-box-last",
+    ]);
+    expect(boxes[0].style).toContain("--box-fill:var(--c-yellow-pale)");
+    expect(boxes[0].style).toContain("--box-bar:var(--c-yellow)");
+  });
+
+  it("still draws a div that is more than a box of prose", () => {
+    const kinds = (text: string) => blocks(text).map((b) => b[0]);
+    // a grid, a box holding a table, a box with a style of its own, a plain colour
+    expect(kinds("::: {.cards}\n- a\n:::\n")).toEqual(["part"]);
+    expect(kinds("::: {.panel}\n| a |\n| - |\n:::\n")).toEqual(["part"]);
+    expect(kinds('::: {.panel style="width:50%"}\nText\n:::\n')).toEqual(["part"]);
+    expect(kinds("::: {.yellow}\nText\n:::\n")).toEqual(["part"]);
+    expect(kinds("::: {.bg-teal .solid}\nText\n:::\n")).toEqual(["hide", "hide"]);
+  });
+
   it("hides frontmatter, style blocks, HTML comments and the Garden's callout markers", () => {
     const text = "---\ntitle: x\n---\n\n<!-- a note -->\n\n<style>\n.a{}\n</style>\n\n--{.tip}\nThe tip.\n--\n\nText.\n";
     expect(blocks(text)).toEqual([

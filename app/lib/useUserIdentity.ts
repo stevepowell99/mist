@@ -7,7 +7,13 @@ const STORAGE_KEY = "mist-user";
 interface StoredUser extends UserInfo {
   /** True once the user has deliberately set their own name */
   named?: boolean;
+  /** True once the user has skipped the prompt, keeping the generated name */
+  skipped?: boolean;
 }
+
+/** The name a comment note starts with: the one the user chose, or none, so a
+ *  generated "User 123" never signs the text. */
+export const commentName = (user: UserInfo, named: boolean) => (named ? user.name : "");
 
 function randomUser(): StoredUser {
   const c = USER_COLOURS[Math.floor(Math.random() * USER_COLOURS.length)];
@@ -30,11 +36,14 @@ const PLACEHOLDER: UserInfo = {
 /**
  * Persistent per-browser identity (name and colour) used for collaboration
  * cursors and comment authorship. Shared across all documents. `needsName` is
- * true until the user has chosen a name, so the UI can prompt on first visit.
+ * true until the user has chosen a name or skipped the prompt, so the UI can
+ * prompt on first visit; `named` is true once they chose one, and only then
+ * does a comment carry it (`commentName`).
  */
 export function useUserIdentity() {
   const [user, setUser] = useState<UserInfo>(PLACEHOLDER);
   const [needsName, setNeedsName] = useState(false);
+  const [named, setNamed] = useState(false);
 
   useEffect(() => {
     let initial: StoredUser;
@@ -45,22 +54,24 @@ export function useUserIdentity() {
       initial = randomUser();
     }
     setUser({ name: initial.name, color: initial.color, colorLight: initial.colorLight }); // eslint-disable-line react-hooks/set-state-in-effect
-    setNeedsName(!initial.named);
+    setNeedsName(!initial.named && !initial.skipped);
+    setNamed(!!initial.named);
     localStorage.setItem(STORAGE_KEY, JSON.stringify(initial));
   }, []);
 
-  const persist = useCallback((u: UserInfo) => {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...u, named: true }));
+  const persist = useCallback((u: UserInfo, flags: { named?: boolean; skipped?: boolean }) => {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...u, ...flags }));
   }, []);
 
   const setName = useCallback(
     (name: string) => {
       setUser((prev) => {
         const next = { ...prev, name: name.trim() || prev.name };
-        persist(next);
+        persist(next, { named: true });
         return next;
       });
       setNeedsName(false);
+      setNamed(true);
     },
     [persist],
   );
@@ -68,11 +79,11 @@ export function useUserIdentity() {
   // Keep the generated identity but stop prompting (user dismissed the prompt)
   const dismissNamePrompt = useCallback(() => {
     setUser((prev) => {
-      persist(prev);
+      persist(prev, { skipped: true });
       return prev;
     });
     setNeedsName(false);
   }, [persist]);
 
-  return { user, setName, needsName, dismissNamePrompt };
+  return { user, setName, needsName, named, dismissNamePrompt };
 }

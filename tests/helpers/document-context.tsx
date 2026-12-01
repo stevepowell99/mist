@@ -45,6 +45,7 @@ export function createMockDocumentContext(
       user: { name: "Test User", color: "#000", colorLight: "#ccc" },
       setUserName: vi.fn(),
       needsName: false,
+      named: false,
       dismissNamePrompt: vi.fn(),
     },
     editorInstance: null,

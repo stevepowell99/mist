@@ -5,6 +5,7 @@ import type { CapturedSelection, DocMode, DocRole, DriveMeta } from "~/shared/ty
 import type { TextThread } from "~/lib/cm-comments";
 import type { useYjsEditor } from "~/lib/useYjsEditor";
 import { useTextThreads, type UnmountedText } from "~/lib/useTextThreads";
+import { commentName } from "~/lib/useUserIdentity";
 import { fileText, rawFrontmatter } from "~/lib/thread-serialization";
 import { quickHash } from "~/shared/hash";
 import type { DivergeReason } from "~/lib/room-sync";
@@ -294,7 +295,7 @@ export function DocumentProvider({
     };
   }, [yjs.doc]);
   const { threads, createComment, addReply, resolveThread, activeThreadId, setActiveThreadId, activeRange, jumpToThread, threadAtPos } =
-    useTextThreads({ view, text: markdown, author: yjs.needsName ? "" : yjs.user.name, unmounted });
+    useTextThreads({ view, text: markdown, author: commentName(yjs.user, yjs.named), unmounted });
   const suggests = useMemo(() => hasSuggestion(markdown), [markdown]);
   const reading = readingView(criticView, suggests);
   // Final and Original change nothing: the editor is frozen (`readingExt`), and

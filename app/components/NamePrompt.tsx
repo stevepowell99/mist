@@ -1,14 +1,20 @@
 import { useState, useRef, useEffect } from "react";
-import { useDocument } from "~/lib/DocumentContext";
 
 /**
  * Shown on first visit to ask the reader for a name or initials, used for their
- * cursor label and comment authorship. Dismissable; if skipped, a generated
- * name is kept and the prompt does not return.
+ * cursor label and to sign their comments. Dismissable; if skipped, a generated
+ * name is kept for the cursor, comments go unsigned, and the prompt does not
+ * return. Both editors show it (`useUserIdentity`), so it takes props.
  */
-export default function NamePrompt() {
-  const { yjs } = useDocument();
-  const { needsName, setUserName, dismissNamePrompt } = yjs;
+export default function NamePrompt({
+  needsName,
+  setUserName,
+  dismissNamePrompt,
+}: {
+  needsName: boolean;
+  setUserName: (name: string) => void;
+  dismissNamePrompt: () => void;
+}) {
   const [value, setValue] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
 

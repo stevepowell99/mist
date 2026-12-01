@@ -207,9 +207,11 @@ export function ModeRow({ choice, onChoose, locked, suggests }: ModeControl) {
       <ToolbarGroup>
         {buttons.map((b) => (
           <ToolbarToggle key={b.c} active={choice === b.c} onClick={() => onChoose(b.c)} title={b.title} activeClass={b.activeClass}>
+            {/* Edit and Suggest are their icons alone (Steve, 1 December 2026); the
+                word stays for screen readers, and the title says what each does. */}
             <span className="flex items-center gap-1.5">
               {b.Icon && <b.Icon />}
-              <span className={b.Icon ? "hidden sm:inline" : ""}>{b.label}</span>
+              <span className={b.Icon ? "sr-only" : ""}>{b.label}</span>
             </span>
           </ToolbarToggle>
         ))}

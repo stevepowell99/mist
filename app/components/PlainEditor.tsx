@@ -27,7 +27,8 @@ import { suggestMode } from "~/lib/cm-suggest";
 import { selectionToolbar } from "~/lib/cm-selection-toolbar";
 import { wordCount } from "~/lib/cm-word-count";
 import { useTextThreads } from "~/lib/useTextThreads";
-import { useUserIdentity } from "~/lib/useUserIdentity";
+import { commentName, useUserIdentity } from "~/lib/useUserIdentity";
+import NamePrompt from "~/components/NamePrompt";
 import { wrapOnSelection } from "~/lib/cm-shortcuts";
 import PlainReview from "~/components/PlainReview";
 import HelperPanel from "~/components/HelperPanel";
@@ -232,8 +233,8 @@ export default function PlainEditor({
   const [text, setText] = useState("");
   // Comment threads, read from the text as the room reads them. A note starts
   // with its writer's name once they have chosen one.
-  const { user, needsName } = useUserIdentity();
-  const comments = useTextThreads({ view: editorView, text, author: needsName ? "" : user.name });
+  const identity = useUserIdentity();
+  const comments = useTextThreads({ view: editorView, text, author: commentName(identity.user, identity.named) });
   const { createComment, setActiveThreadId, threadAtPos } = comments;
   // Bumped when the editor toolbar asks to reply to a thread: the review panel
   // opens, and that thread's reply input with it.
@@ -996,6 +997,7 @@ export default function PlainEditor({
           }}
         />
       )}
+      <NamePrompt needsName={identity.needsName} setUserName={identity.setName} dismissNamePrompt={identity.dismissNamePrompt} />
       <HelpPanel editor="local" />
     </div>
   );

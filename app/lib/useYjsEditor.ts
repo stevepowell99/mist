@@ -14,7 +14,7 @@ export function useYjsEditor(docId: string, docKey: string | null = null) {
   // reused for another file (the cause of the cross-doc concatenation bug).
   const doc = useMemo(() => new Y.Doc({ guid: docId }), [docId]);
   const awareness = useMemo(() => new Awareness(doc), [doc]);
-  const { user, setName: setUserName, needsName, dismissNamePrompt } = useUserIdentity();
+  const { user, setName: setUserName, needsName, named, dismissNamePrompt } = useUserIdentity();
   const providerRef = useRef<YjsProvider | null>(null);
   const [synced, setSynced] = useState(false);
   // Idle pause: an open WebSocket keeps the document's Durable Object active
@@ -118,5 +118,5 @@ export function useYjsEditor(docId: string, docKey: string | null = null) {
   // socket, so the same code drives a local file, which has no socket at all.
   const transport = useMemo(() => agentTransport(socket), [socket]);
 
-  return { doc, awareness, socket, transport, synced, paused, resume, user, setUserName, needsName, dismissNamePrompt };
+  return { doc, awareness, socket, transport, synced, paused, resume, user, setUserName, needsName, named, dismissNamePrompt };
 }

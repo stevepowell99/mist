@@ -1180,7 +1180,7 @@ function DocumentLayout({ id, local, initialLive }: { id: string; local: boolean
         )}
       </div>
       <MobilePanel className="lg:hidden" />
-      <NamePrompt />
+      <NamePrompt needsName={yjs.needsName} setUserName={yjs.setUserName} dismissNamePrompt={yjs.dismissNamePrompt} />
       <HelpPanel />
       <LibraryGallery />
       {liveReturn === view && !presentMode.presenting && (

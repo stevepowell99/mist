@@ -16,6 +16,7 @@ import {
   Facet,
   Prec,
   RangeSetBuilder,
+  type Range,
   StateField,
   Transaction,
   type Text,
@@ -43,6 +44,7 @@ import {
 } from "./live-edit";
 import { closeTagEnd } from "./html-tags";
 import { wrap } from "./cm-shortcuts";
+import CATALOGUE from "~/styles/classes.json";
 
 /**
  * Live view (the fourth View) reads like the page: no markdown syntax shows,
@@ -60,7 +62,8 @@ import { wrap } from "./cm-shortcuts";
  *    prose is drawn and stays drawn: tables, `:::` divs, raw HTML and SVG, code
  *    and diagrams, rules, and in a deck every slide; frontmatter and the lines
  *    that draw nothing are hidden. A click on a drawn block opens Split with the
- *    editor's cursor at that block (`openSource`).
+ *    editor's cursor at that block (`openSource`). A `:::` box of prose, such
+ *    as a panel, is not drawn but edited in place (`liveBox`).
  *
  * The editing rules that keep a hidden mark from being half-deleted or typed
  * into are in `live-edit.ts`.
@@ -617,6 +620,80 @@ export function slideParts(text: string, sel: readonly { from: number; to: numbe
   return out;
 }
 
+/** The house framework's colours (classes.json), each with `--c-<name>` tokens. */
+const COLOURS: ReadonlySet<string> = new Set(
+  Object.keys((CATALOGUE as { axes: { colour: { classes: Record<string, string> } } }).axes.colour.classes),
+);
+const BOX_CLASS = new Set(["panel", "callout", "light", "dark", "solid"]);
+
+/** A `:::` box Live view edits in place: its fence lines, hidden, and the lines
+ *  between, each painted as the box (`style` holds its colours). */
+export interface LiveBox {
+  fences: { from: number; to: number }[];
+  lines: { from: number; cls: string }[];
+  style: string;
+}
+
+/**
+ * Whether a part (`slideParts`) is a box of prose that Live view edits in place
+ * rather than draws, as it does the Garden's `--{.tip}` callout: a `:::` div
+ * that is a panel, a callout or a filled box, with nothing but the framework's
+ * box, colour, fill, border and shade classes, no id or style of its own, and
+ * no table, code, HTML or div inside. Its fence lines are hidden and the lines
+ * between carry the box's fill and bar, so the text is typed into where it
+ * shows. Anything else (a grid of cards, columns, a picture) is drawn, and a
+ * click on it opens Split. Null when the part is not such a box.
+ */
+export function liveBox(part: { from: number; text: string }): LiveBox | null {
+  const lines = part.text.split("\n");
+  const open = divFence(lines[0]);
+  if (!open || open === "close" || open.id || open.style) return null;
+  let colour: string | null = null;
+  let fill: string | null = null;
+  let edge: string | null = null;
+  for (const c of open.classes) {
+    if (COLOURS.has(c)) colour ??= c;
+    else if (c.startsWith("bg-") && COLOURS.has(c.slice(3))) fill = c.slice(3);
+    else if (c.startsWith("border-") && COLOURS.has(c.slice(7))) edge = c.slice(7);
+    else if (!BOX_CLASS.has(c)) return null;
+  }
+  const has = (c: string) => open.classes.includes(c);
+  const bar = has("panel") || has("callout");
+  if (!bar && !fill) return null;
+  const closed = lines.length > 1 && divFence(lines[lines.length - 1]) === "close";
+  const inner = lines.slice(1, closed ? -1 : undefined);
+  if (inner.length === 0) return null;
+  if (inner.some((l) => divFence(l) || CODE_FENCE.test(l) || HTML_START.test(l) || /^\s*\|/.test(l))) return null;
+
+  // The rendered box's colours (deck-base.css: .panel, .bg-*, .border-*): a
+  // pale fill of its hue, or the deep one for .dark, and a bar in the hue. A
+  // callout without a hue is the neutral grey panel. Text on a pale fill is the
+  // framework's ink, so it reads in a dark editor theme too.
+  const hue = colour ?? (has("callout") ? "grey" : null);
+  const boxFill = fill
+    ? has("solid") ? `var(--c-${fill})` : `var(--c-${fill}-pale)`
+    : hue ? (has("dark") ? `var(--c-${hue}-deep)` : `var(--c-${hue}-pale)`) : "transparent";
+  const text = fill
+    ? has("solid") ? `var(--c-${fill}-on)` : "var(--ink)"
+    : hue ? (has("dark") ? "#fff" : "var(--ink)") : "inherit";
+  const barColour = edge ? `var(--c-${edge})` : hue ? `var(--c-${hue})` : "var(--color-border)";
+  const style = `--box-fill:${boxFill};--box-text:${text};--box-bar:${barColour}`;
+
+  const starts: number[] = [];
+  for (let p = part.from, i = 0; i < lines.length; i++) {
+    starts.push(p);
+    p += lines[i].length + 1;
+  }
+  const lineSpan = (i: number) => ({ from: starts[i], to: starts[i] + lines[i].length });
+  const fences = [lineSpan(0), ...(closed ? [lineSpan(lines.length - 1)] : [])];
+  const boxed = `cm-lp-box${bar || edge ? " cm-lp-box-bar" : ""}`;
+  const out = inner.map((_, k) => {
+    const edges = `${k === 0 ? " cm-lp-box-first" : ""}${k === inner.length - 1 ? " cm-lp-box-last" : ""}`;
+    return { from: starts[k + 1], cls: boxed + edges };
+  });
+  return { fences, lines: out, style };
+}
+
 export type LiveBlockKind = "slide" | "part" | "table" | "mermaid" | "code" | "rule" | "hide";
 
 /** A run of whole lines Live view draws (or hides) in place of its source. */
@@ -632,10 +709,12 @@ export interface LiveBlock {
  * slide as a card, and nothing else; for a document, each fenced div and raw
  * HTML block (`slideParts`), each table, code block and diagram, each rule, and
  * nothing at all for the lines that draw nothing (frontmatter, `<style>` and
- * `<script>` blocks, HTML comments, the Garden's `--{.tip}` marker lines).
- * Ordered and non-overlapping; a block inside a drawn div belongs to the div.
+ * `<script>` blocks, HTML comments, the Garden's `--{.tip}` marker lines, the
+ * fence lines of a box edited in place). Ordered and non-overlapping; a block
+ * inside a drawn div belongs to the div. `boxes` are the divs edited in place
+ * (`liveBox`).
  */
-export function liveBlocks(text: string, tree: Tree): { deck: boolean; blocks: LiveBlock[] } {
+export function liveBlocks(text: string, tree: Tree): { deck: boolean; blocks: LiveBlock[]; boxes: LiveBox[] } {
   const { body } = stripFrontmatter(text);
   const bodyOffset = text.length - body.length;
   const lineEndAt = (pos: number) => {
@@ -644,6 +723,7 @@ export function liveBlocks(text: string, tree: Tree): { deck: boolean; blocks: L
   };
   const lineStartAt = (pos: number) => text.lastIndexOf("\n", pos - 1) + 1;
   const found: LiveBlock[] = [];
+  const boxes: LiveBox[] = [];
   const add = (from: number, to: number, kind: LiveBlockKind) => {
     const a = lineStartAt(from);
     const b = lineEndAt(Math.max(from, to - (to > from && text[to - 1] === "\n" ? 1 : 0)));
@@ -663,7 +743,15 @@ export function liveBlocks(text: string, tree: Tree): { deck: boolean; blocks: L
       p = end + 1;
     }
   } else {
-    for (const part of slideParts(body, [], bodyOffset)) add(part.from, part.to, "part");
+    for (const part of slideParts(body, [], bodyOffset)) {
+      const box = liveBox(part);
+      if (!box) {
+        add(part.from, part.to, "part");
+        continue;
+      }
+      for (const f of box.fences) add(f.from, f.to, "hide");
+      boxes.push(box);
+    }
     tree.iterate({
       from: bodyOffset,
       enter: (n) => {
@@ -720,7 +808,7 @@ export function liveBlocks(text: string, tree: Tree): { deck: boolean; blocks: L
     blocks.push(b);
     lastTo = b.to;
   }
-  return { deck, blocks };
+  return { deck, blocks, boxes };
 }
 
 /** Where a click on a drawn block, or on a picture, goes: Split, with the
@@ -1293,9 +1381,9 @@ interface BlockState {
 
 function buildBlocks(state: EditorState): BlockState {
   try {
-    const { deck, blocks } = liveBlocks(state.doc.toString(), syntaxTree(state));
+    const { deck, blocks, boxes } = liveBlocks(state.doc.toString(), syntaxTree(state));
     const bib = bibOf(state);
-    const builder = new RangeSetBuilder<Decoration>();
+    const all: Range<Decoration>[] = [];
     const atoms = new RangeSetBuilder<Decoration>();
     for (const b of blocks) {
       const widget =
@@ -1305,14 +1393,18 @@ function buildBlocks(state: EditorState): BlockState {
             ? new SlideWidget(b.source, b.from, bib, b.kind === "part")
             : new BlockWidget(b.source, b.kind, b.from, bib);
       const deco = widget ? Decoration.replace({ widget, block: true }) : hiddenBlock;
-      builder.add(b.from, b.to, deco);
+      all.push(deco.range(b.from, b.to));
       atoms.add(b.from, b.to, deco);
+    }
+    // A box edited in place: each of its lines carries the box (`liveBox`).
+    for (const box of boxes) {
+      for (const l of box.lines) all.push(Decoration.line({ class: l.cls, attributes: { style: box.style } }).range(l.from));
     }
     // A document ends with its references, as its page does (a deck lists them
     // on a slide of their own, which the deck build adds).
     const refs = deck ? "" : referencesHtml(state.doc.toString(), bib);
-    if (refs) builder.add(state.doc.length, state.doc.length, Decoration.widget({ widget: new ReferencesWidget(refs), block: true, side: 1 }));
-    return { deck, ranges: blocks.map((b) => ({ from: b.from, to: b.to })), decorations: builder.finish(), atomic: atoms.finish() };
+    if (refs) all.push(Decoration.widget({ widget: new ReferencesWidget(refs), block: true, side: 1 }).range(state.doc.length));
+    return { deck, ranges: blocks.map((b) => ({ from: b.from, to: b.to })), decorations: Decoration.set(all, true), atomic: atoms.finish() };
   } catch {
     // A throwing state field takes the editor with it; source is better than nothing.
     return { deck: false, ranges: [], decorations: Decoration.none, atomic: Decoration.none };

@@ -640,6 +640,20 @@ body {
 .cm-lp-callout-quote,
 .cm-lp-callout-example { border-left-color: var(--color-muted); background: color-mix(in srgb, var(--color-ink) 4%, transparent); }
 
+/* A `:::` box Live view edits in place (`liveBox`): its fence lines are hidden
+   and each line between carries the box, its colours in the line's own
+   --box-* variables. Padding only: CodeMirror's height map does not count a
+   line's margins. */
+.live-preview .cm-line.cm-lp-box {
+  background: var(--box-fill);
+  color: var(--box-text);
+  padding-left: 1rem;
+  padding-right: 1rem;
+}
+.live-preview .cm-line.cm-lp-box-bar { border-left: 4px solid var(--box-bar); }
+.live-preview .cm-line.cm-lp-box-first { padding-top: 0.5rem; border-top-left-radius: 6px; border-top-right-radius: 6px; }
+.live-preview .cm-line.cm-lp-box-last { padding-bottom: 0.5rem; border-bottom-left-radius: 6px; border-bottom-right-radius: 6px; }
+
 /* A line holding only a picture drops the text leading, and the zero-width
    buffers CodeMirror puts either side of a widget keep a 1em height of their
    own, which shows up as a blank strip above and below the picture. */
