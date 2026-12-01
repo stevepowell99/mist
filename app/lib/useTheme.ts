@@ -4,10 +4,10 @@ export type Theme = "light" | "dark" | "auto";
 
 const STORAGE_KEY = "mist-theme";
 
-/** The app's theme until someone chooses another (Steve, 1 December 2026):
- *  light, whatever the operating system's setting. `root.tsx` applies the same
- *  default before hydration. */
-export const DEFAULT_THEME: Theme = "light";
+/** The app's theme until someone chooses another: the operating system's
+ *  light or dark (Steve, 1 December 2026). `root.tsx` applies the same default
+ *  before hydration. */
+export const DEFAULT_THEME: Theme = "auto";
 
 export function useTheme() {
   const [theme, setThemeState] = useState<Theme>(DEFAULT_THEME);
