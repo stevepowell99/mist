@@ -480,10 +480,11 @@ body {
   color: var(--color-muted);
 }
 /* A Pandoc span's words, `[words]{.teal}`, which the parser reads as a link
-   label and colours as one: they are text. */
+   label and colours as one: they are text, in the document theme's ink, which
+   stays dark on a light page when the app itself is in its dark theme. */
 .cm-lp-span,
 .cm-lp-span * {
-  color: var(--color-ink) !important;
+  color: var(--ink, var(--color-ink)) !important;
 }
 
 /* Drawn blocks (a table, a diagram, a code block, a rule, a document's divs and
@@ -766,6 +767,35 @@ body {
 .cm-sel-toolbar button.cm-sel-btn:hover {
   background: var(--color-chartreuse) !important;
   color: #1a1a1a !important;
+}
+/* The Link button's address box, in the bar's place. */
+.cm-sel-toolbar input.cm-sel-input {
+  width: 22rem;
+  max-width: 70vw;
+  margin: 0;
+  border: 0;
+  border-radius: 4px;
+  padding: 5px 8px;
+  background: #ffffff;
+  color: #1a1a1a;
+  font: 500 12px/1.2 var(--font-sans, system-ui), sans-serif;
+  outline: none;
+}
+
+/* Live view puts the document theme's page colour on .cm-content, which paints
+   over CodeMirror's selection layer (z-index -2, beneath it), so a selection
+   there was invisible. In Live the layer sits above the text instead, in a
+   see-through colour that reads on light and dark pages alike; it takes no
+   clicks, so selecting by mouse still reaches the text. */
+.live-preview .cm-selectionLayer {
+  z-index: 1 !important;
+  pointer-events: none;
+}
+.live-preview .cm-selectionLayer .cm-selectionBackground {
+  background: rgb(120 120 120 / 0.22) !important;
+}
+.live-preview.cm-focused .cm-selectionLayer .cm-selectionBackground {
+  background: rgb(70 110 230 / 0.28) !important;
 }
 
 /* Preview styles */

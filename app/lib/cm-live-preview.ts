@@ -327,6 +327,10 @@ function collect(tree: Tree, ctx: Ctx, from: number, to: number): HideRange[] {
       add(s.from, s.to, { note: true });
       continue;
     }
+    // An empty span, such as the `{++++}` the toolbar's Insert leaves for the
+    // typing, keeps its marks: hidden, they merge into one range with no place
+    // inside it for the cursor, and the typing lands outside as a plain edit.
+    if (s.contentTo <= s.contentFrom) continue;
     add(s.from, s.contentFrom);
     if (s.sep) add(s.sep.from, s.sep.to);
     add(s.contentTo, s.to);
@@ -694,6 +698,18 @@ export function liveBox(part: { from: number; text: string }): LiveBox | null {
   return { fences, lines: out, style };
 }
 
+/**
+ * Whether a div's opening fence ends in a bare dot, `::: {.panel .}`: the class
+ * picker is open on it (`/panel` puts the cursor there to pick a colour), so
+ * Live view shows the div as written until a class is chosen. Hidden or drawn,
+ * the fence would have no place for the cursor, and the picker's typing would
+ * land in the text below.
+ */
+export function unfinishedDiv(text: string): boolean {
+  const attrs = /^\s*:::+\s*\{([^}]*)\}/.exec(text.slice(0, text.indexOf("\n") >>> 0));
+  return !!attrs && attrs[1].split(/\s+/).includes(".");
+}
+
 export type LiveBlockKind = "slide" | "part" | "table" | "mermaid" | "code" | "rule" | "hide";
 
 /** A run of whole lines Live view draws (or hides) in place of its source. */
@@ -744,6 +760,8 @@ export function liveBlocks(text: string, tree: Tree): { deck: boolean; blocks: L
     }
   } else {
     for (const part of slideParts(body, [], bodyOffset)) {
+      // A div being written shows as written, fence and all (`unfinishedDiv`).
+      if (unfinishedDiv(part.text)) continue;
       const box = liveBox(part);
       if (!box) {
         add(part.from, part.to, "part");

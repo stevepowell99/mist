@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { markdownLanguage } from "@codemirror/lang-markdown";
-import { hideRanges, liveBlocks } from "~/lib/cm-live-preview";
+import { hideRanges, liveBlocks, unfinishedDiv } from "~/lib/cm-live-preview";
 import { parseBib } from "~/lib/citations";
 
 /** The text each range hidden with nothing in its place covers, which is
@@ -178,6 +178,11 @@ describe("live view hides CriticMarkup delimiters", () => {
     expect(hidden("A note{>>check this<<} here.\n", { inlineComments: true })).toEqual(["{>>", "<<}"]);
   });
 
+  it("keeps an empty span's marks, so the cursor has a place inside it to type", () => {
+    // The toolbar's Insert leaves `{++++}` with the cursor between the marks.
+    expect(hidden("An {++++} insert and {++kept++} word.\n")).toEqual(["{++", "++}"]);
+  });
+
   it("hides the marks inside a suggestion too, merged with its braces", () => {
     expect(hidden("A {++**bold** insert++} here.\n")).toEqual(["{++**", "**", "++}"]);
   });
@@ -244,6 +249,15 @@ describe("live view draws the blocks", () => {
     expect(kinds('::: {.panel style="width:50%"}\nText\n:::\n')).toEqual(["part"]);
     expect(kinds("::: {.yellow}\nText\n:::\n")).toEqual(["part"]);
     expect(kinds("::: {.bg-teal .solid}\nText\n:::\n")).toEqual(["hide", "hide"]);
+  });
+
+  it("shows a div being written as written, so the class picker keeps its fence", () => {
+    // `/panel` leaves the cursor after the bare dot to pick a colour.
+    expect(unfinishedDiv("::: {.panel .}\n\ncontent\n\n:::")).toBe(true);
+    expect(unfinishedDiv("::: {.panel .yellow}\nText\n:::")).toBe(false);
+    expect(unfinishedDiv("A line with {.x .} in it")).toBe(false);
+    expect(blocks("::: {.panel .}\n\ncontent\n\n:::\n")).toEqual([]);
+    expect(blocks("::: {.cards .}\n- a\n:::\n")).toEqual([]);
   });
 
   it("hides frontmatter, style blocks, HTML comments and the Garden's callout markers", () => {

@@ -67,6 +67,11 @@ export default function CommitButton({
     if (local) void refresh();
   }, [local, refresh]);
   useQuietPoll(refresh, { base: 5000, max: 60000, enabled: local });
+  // A save is the moment the answer changes, and the poll may have widened to a
+  // minute while nothing moved, so ask again whenever a save lands.
+  useEffect(() => {
+    if (local && !unsaved) void refresh();
+  }, [local, unsaved, refresh]);
 
   const commit = useCallback(async () => {
     if (!fileId || busy) return;

@@ -57,6 +57,14 @@ function buildDecorations(view: EditorView): DecorationSet {
       builder.add(s.contentTo, s.to, delim);
       continue;
     }
+    // An empty span, such as the `{++++}` the toolbar's Insert leaves for the
+    // typing, is drawn whole in its own colour: Live view hides delimiters, and
+    // hidden ones leave no place inside for the cursor, so the typing landed
+    // outside as a plain edit. A comment keeps its delimiters.
+    if (s.contentTo <= s.contentFrom && s.type !== "comment") {
+      builder.add(s.from, s.to, Decoration.mark({ class: CONTENT_CLASS[s.type] }));
+      continue;
+    }
     builder.add(s.from, s.contentFrom, delim);
     if (s.contentTo > s.contentFrom) {
       builder.add(s.contentFrom, s.contentTo, Decoration.mark({ class: CONTENT_CLASS[s.type] }));

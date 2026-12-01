@@ -90,6 +90,49 @@ function onMarkup(text: string, pos: number, canEdit: boolean): boolean {
   return threadAround(text, pos, pos) !== null;
 }
 
+/**
+ * Ask for a link's address in the toolbar itself, then write `[words](address)`
+ * whole. The cursor is never left inside an empty `()` to type it: Live view
+ * hides a link's brackets and address, so an address typed there landed outside
+ * the link. Escape, or Enter on an empty box, puts the toolbar back.
+ */
+function askLinkAddress(view: EditorView, dom: HTMLElement, from: number, to: number): void {
+  const words = view.state.sliceDoc(from, to);
+  const input = document.createElement("input");
+  input.type = "url";
+  input.className = "cm-sel-input";
+  input.placeholder = "Link address, then Enter";
+  input.setAttribute("aria-label", "Link address");
+  const finish = (address: string) => {
+    // A new selection redraws the toolbar, so nothing stays on the box.
+    if (address && view.state.sliceDoc(from, to) === words) {
+      // An address with a space must be bracketed to stay one link.
+      const target = /\s/.test(address) ? `<${address}>` : address;
+      const insert = `[${words}](${target})`;
+      view.dispatch({
+        changes: { from, to, insert },
+        selection: { anchor: from + insert.length },
+        userEvent: "input.wrap",
+        scrollIntoView: true,
+      });
+    } else {
+      view.dispatch({ selection: { anchor: from, head: to } });
+    }
+    view.focus();
+  };
+  input.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      finish(input.value.trim());
+    } else if (e.key === "Escape") {
+      e.preventDefault();
+      finish("");
+    }
+  });
+  dom.replaceChildren(input);
+  input.focus();
+}
+
 function buildToolbar(view: EditorView, canEdit: boolean): { dom: HTMLElement } {
   const dom = document.createElement("div");
   dom.className = "cm-sel-toolbar";
@@ -156,18 +199,9 @@ function buildToolbar(view: EditorView, canEdit: boolean): { dom: HTMLElement } 
     // write one was missing.
     // A yellow underline marks it: the chip's own background is fixed (app.css).
     format("Highlight", "Highlight (Obsidian's ==like this==)", "==", "==", "box-shadow:inset 0 -3px 0 #f7ed73");
-    add("Link", "Wrap as a link, then type the address", () => {
+    add("Link", "Make the selection a link: type or paste its address", () => {
       const { from, to } = view.state.selection.main;
-      const text = view.state.sliceDoc(from, to);
-      const insert = `[${text}]()`;
-      view.dispatch({
-        changes: { from, to, insert },
-        // Cursor inside the empty parens, ready for the address.
-        selection: { anchor: from + insert.length - 1 },
-        userEvent: "input.wrap",
-        scrollIntoView: true,
-      });
-      view.focus();
+      askLinkAddress(view, dom, from, to);
     });
   }
 
