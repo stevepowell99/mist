@@ -11,8 +11,6 @@ import { mintDeckToken, authorizeDoc, type DriveSessionEnv } from "~/lib/drive-a
 import { EditorView } from "@codemirror/view";
 import { revealPosAtTop } from "~/lib/cm-reveal";
 import { useChords } from "~/lib/chord";
-import { remember, remembered } from "~/lib/remembered";
-import { extractOutlineFromText } from "~/lib/outline";
 import { QuickOpenTrigger } from "~/components/QuickOpen";
 import { useSplitDrag } from "~/lib/useSplitDrag";
 import { deckIndexForOffset, deckSlideTarget, offsetForDeckIndex } from "~/lib/slide-cursor";
@@ -52,6 +50,7 @@ import SlidesView, { isSlideDeck } from "~/components/SlidesView";
 import { viewButtons, viewFor, type DocView } from "~/components/Toolbar";
 import DocNavbar from "~/components/DocNavbar";
 import BackToLive from "~/components/BackToLive";
+import { outlineFits, outlineOpensUnasked, rememberOutline } from "~/lib/outline-open";
 import { deckSlideLayout, fileTitle } from "~/lib/slides-build";
 
 // useLayoutEffect on the client (so scroll is restored before paint, no flash),
@@ -140,10 +139,6 @@ type EditorData = {
   gate: null;
 };
 
-/** The reader's own choice for the document outline, per browser. */
-const DOC_OUTLINE_KEY = "gmist.doc.outline";
-/** Headings a document needs before its outline opens unasked. */
-const OUTLINE_MIN_HEADINGS = 3;
 
 export default function DocumentPage({ loaderData }: Route.ComponentProps) {
   // Not authorised for this file: show the sign-in / no-access screen, never the
@@ -264,26 +259,17 @@ function DocumentLayout({ id, local, initialLive }: { id: string; local: boolean
   // 100 there is no split. Mobile keeps the full-swap Preview toggle.
   const [isDesktop, setIsDesktop] = useState(false);
   const [outlineOpen, setOutlineOpen] = useState(false);
-  // A document long enough to have an outline opens with it showing, on a
-  // screen wide enough to spare the column. The reader's own toggle is then
-  // remembered and wins on every later open. Decided once, when the text first
-  // arrives; a deck's slide list stays closed until asked for.
+  // The outline opens by itself as in the local editor (`outline-open.ts`).
+  // Decided once, when the text first arrives.
   const outlineDecided = useRef(false);
   useEffect(() => {
     if (outlineDecided.current || !markdown) return;
     outlineDecided.current = true;
-    if (deck) return;
-    const choice = remembered(DOC_OUTLINE_KEY, ["yes", "no", "unset"] as const, "unset");
-    const wide = window.matchMedia("(min-width: 1024px)").matches;
-    const open =
-      choice === "unset"
-        ? wide && extractOutlineFromText(markdown).length >= OUTLINE_MIN_HEADINGS
-        : choice === "yes" && wide;
-    if (open) setOutlineOpen(true);
+    if (outlineOpensUnasked(markdown, deck, outlineFits())) setOutlineOpen(true);
   }, [markdown, deck]);
   const toggleOutline = useCallback(() => {
     setOutlineOpen((v) => {
-      if (!deck) remember(DOC_OUTLINE_KEY, v ? "no" : "yes");
+      rememberOutline(deck, !v);
       return !v;
     });
   }, [deck]);

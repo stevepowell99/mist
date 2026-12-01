@@ -54,6 +54,7 @@ import { useFileSync, type FileSyncBuffer, type RecoveryCopy } from "~/lib/useFi
 import { rawFrontmatter } from "~/lib/thread-serialization";
 import { liveThemeCss } from "~/lib/themes";
 import BackToLive from "~/components/BackToLive";
+import { outlineFits, outlineOpensUnasked, rememberOutline } from "~/lib/outline-open";
 import type { DocMode, DriveMeta } from "~/shared/types";
 
 /**
@@ -132,7 +133,6 @@ const SPLIT_MAX = 80;
 
 /** The class names the deck stylesheet defines, for the `.`-picker. */
 const CSS_CLASSES = parseCssClasses(DECK_BASE_CSS);
-const OUTLINE_KEY = "gmist.plain.outline";
 
 export default function PlainEditor({
   fileId,
@@ -236,6 +236,23 @@ export default function PlainEditor({
   /** The view shown: the one chosen, except that a document has no Deck view
    *  of its own, so a remembered one shows as Live. */
   const shown = viewFor(layout, deck);
+  // The outline opens by itself as in the room editor (`outline-open.ts`).
+  // Decided once, when the text first arrives.
+  const outlineDecided = useRef(false);
+  useEffect(() => {
+    if (outlineDecided.current || !text) return;
+    outlineDecided.current = true;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- decided once, on text that arrives after mount.
+    if (outlineOpensUnasked(text, deck, outlineFits())) setOutlineOpen(true);
+  }, [text, deck]);
+  const toggleOutline = useCallback(
+    () =>
+      setOutlineOpen((v) => {
+        rememberOutline(deck, !v);
+        return !v;
+      }),
+    [deck],
+  );
   const suggests = useMemo(() => hasSuggestion(text), [text]);
   const reading = readingView(criticView, suggests);
   const readingRef = useRef<CriticView>("suggestions");
@@ -364,7 +381,6 @@ export default function PlainEditor({
     layoutRef.current = view;
     // eslint-disable-next-line react-hooks/set-state-in-effect -- the server has no localStorage, so it rendered the default; this is a correction after mount, not state that could have been initialised.
     setLayout(view);
-    setOutlineOpen(remembered(OUTLINE_KEY, ["yes", "no"] as const, "no") === "yes");
     setReviewOpen(remembered(REVIEW_KEY, ["yes", "no"] as const, "no") === "yes");
     setHelperOpen(remembered(HELPER_KEY, ["yes", "no"] as const, "no") === "yes");
     setSplitPct(rememberedNumber(SPLIT_KEY, SPLIT_MIN, SPLIT_MAX, 50));
@@ -584,7 +600,7 @@ export default function PlainEditor({
       key: "d",
       label: "Outline / slide list",
       group: "panels",
-      run: () => setOutlineOpen((v) => { remember(OUTLINE_KEY, v ? "no" : "yes"); return !v; }),
+      run: toggleOutline,
     },
     {
       key: "c",
@@ -797,11 +813,7 @@ export default function PlainEditor({
         homeHref="/go"
         outline={{
           open: outlineOpen,
-          onToggle: () =>
-            setOutlineOpen((o) => {
-              remember(OUTLINE_KEY, o ? "no" : "yes");
-              return !o;
-            }),
+          onToggle: toggleOutline,
         }}
         deck={deck}
         folder={folderLabel ? { label: folderLabel } : null}
@@ -907,7 +919,7 @@ export default function PlainEditor({
             text={text}
             deck={deck}
             canEdit={status !== "conflict"}
-            onClose={() => setOutlineOpen(false)}
+            onClose={toggleOutline}
           />
         )}
         <div ref={splitRef} className="flex min-h-0 min-w-0 flex-1">
