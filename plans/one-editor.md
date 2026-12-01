@@ -50,18 +50,12 @@ Size: S a few lines; M a new hook, prop or panel section; L a redesign.
 | Asset token | Renewed before six hours | Minted once | Renew in both | S |
 | PDF | Server PDF; one page per slide option | Browser print | Stays: local does not have a headless browser. Offer the option | S |
 
-## The comment model (largest; Steve's decision)
+## The comment model
 
-Today:
+Decided by Steve, 1 December 2026, and built: comments are text in both editors.
 
-- Room: the note is inline CriticMarkup, and each comment also has a record in the Yjs `threads` map (author, time, replies, resolved), written to the file as the `mist:` frontmatter block. Resolve deletes the inline note and keeps the record only in `mist:`.
-- Local: the inline note is the only copy. No authors, replies or resolve; Delete unwraps it. The `mist:` block shows as raw YAML.
-- Where they meet: a room signs every local comment with the name of whoever opens it first; a local Delete leaves its `mist:` record, which the room then lists as an open thread without a place in the text; editing a note's words locally orphans its thread.
-
-Options:
-
-- **A. The file's `mist:` block is the store in both editors.** The room keeps its Yjs map as the live copy, as now. The local editor reads and edits the block in its own buffer, hidden from view by decorations (the buffer stays the file, byte for byte). Local gains authors, replies and resolve; the interop faults go. Cost: the largest; the thread panel and its tests move to a shared model over text.
-- **B. Comments are text in both.** Rooms stop writing `mist:`; Resolve deletes, as local does. Cost: replies, authors and resolved history online, which Steve kept on 24 September 2026.
-- **C. Replies and authors written inline**, as further CriticMarkup notes with a name prefix. One model in plain text, readable in Obsidian. Cost: no timestamps or resolved history, and a format of our own inside CriticMarkup.
-
-Recommendation: A. It keeps what Steve kept in September and makes the file the one store, which is this repo's governing rule. Related task: `Drive editor keeps comments in mist YAML, local editor keeps them inline xkLATER.md`.
+- A thread is an optional highlight, then notes written straight after one another, each starting with its writer's name: `{==the words==}{>>Steve: tighten this<<}{>>Gabriele: agreed<<}`.
+- Resolve deletes the thread; there is no Delete beside it, and it needs the edit link.
+- One hook (`useTextThreads`) and one card (`ThreadPanel`) serve both editors; the room's `threads` map is folded into the file's `mist:` block once and then left unread.
+- Existing `mist:` blocks stay in their files as written. Measured before the change: of 5,997 markdown files on both Drives, 18 held `mist:` threads, with 37 open threads, of which one (in a test file) had replies.
+- Still different: the room's Live view draws a note as a marker and lists it in the panel, while the local Live view shows its words in place (`inlineComments`).

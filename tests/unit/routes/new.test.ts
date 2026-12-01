@@ -142,7 +142,7 @@ describe("POST /new (action)", () => {
     expect(agentRequest.headers.get("Content-Type")).toBeNull();
   });
 
-  it("strips frontmatter and passes threads to agent", async () => {
+  it("seeds the room with the file as written, mist: block included", async () => {
     const md = `---
 mist:
   threads:
@@ -160,9 +160,8 @@ mist:
 
     const agentRequest = mockAgentFetch.mock.calls[0][0] as Request;
     const body = await agentRequest.json();
-    expect(body.content).toBe("# Doc with threads\n");
-    expect(body.threads).toHaveLength(1);
-    expect(body.threads[0].commentText).toBe("Nice");
+    expect(body.content).toBe(md);
+    expect(body.threads).toBeUndefined();
   });
 
   it("returns 400 for binary content (null bytes)", async () => {

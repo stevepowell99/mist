@@ -286,7 +286,7 @@ function DocumentLayout({ id, local, initialLive }: { id: string; local: boolean
   // Present mode only applies to a deck; it fills the app and hides the chrome.
   const present = presenting && deck;
   const openCommentPositions = useMemo(
-    () => threads.filter((t) => !t.resolved && t.position != null).map((t) => t.position!),
+    () => threads.map((t) => t.from),
     [threads],
   );
   // Reverse sync: the editor follows the deck's slide as you navigate it, inside

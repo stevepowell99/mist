@@ -27,7 +27,7 @@ gmist began as a fork of [inanimate-tech/mist](https://github.com/inanimate-tech
 
 - Suggest mode records edits as CriticMarkup additions and deletions; an edit-link holder accepts or rejects them one at a time or all at once.
 - One row of buttons says how you are working on a file, for you alone: Edit, Suggest and, while the text holds a suggestion, Final (every one accepted) and Original (every one rejected), as in Word. Final and Original are read-only and never change the file; every view follows them except a deck, which always shows Final.
-- Threaded comments and highlights (`{>>note<<}` / `{==text==}`), anchored to the text by content, kept in the file's frontmatter.
+- Comment threads written into the text itself, the same in the online and local editors: `{==the words==}{>>Name: note<<}`, replies as notes straight after, and Resolve deletes the thread.
 - Comment on slide: a comment link to a deck opens in Preview; there, in Split or in Present, a reviewer comments on the slide on screen without selecting text in the editor; the note is written under that slide's heading, and the button counts the slide's open comments.
 
 ### Helper (local gmist)

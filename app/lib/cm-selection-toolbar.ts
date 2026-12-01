@@ -1,6 +1,6 @@
 import { EditorView, showTooltip, type Tooltip } from "@codemirror/view";
 import { StateField, Transaction } from "@codemirror/state";
-import { commentTextAt, deleteCommentAt } from "./cm-comments";
+import { resolveChange, textThreads, threadAt, type TextThread } from "./cm-comments";
 import { criticSpans, type CriticSpan } from "./critic";
 import { resolveAtCursor } from "./cm-suggestion-actions";
 import { wrap } from "./cm-shortcuts";
@@ -76,15 +76,21 @@ function suggestionAround(text: string, from: number, to: number): CriticSpan | 
   return null;
 }
 
-/** Whether a bare cursor at `pos` sits on markup with actions this user has: a
- *  suggestion (accept/reject need edit rights), or a comment or its highlight
- *  (Reply is anyone's on a thread; deleting a text-only comment is an edit). */
-function onMarkup(text: string, pos: number, canEdit: boolean, threads: boolean): boolean {
-  if (canEdit && suggestionAround(text, pos, pos)) return true;
-  return (threads || canEdit) && commentTextAt(text, pos) !== null;
+/** The comment thread that holds the whole of `from`..`to`, if one does. */
+function threadAround(text: string, from: number, to: number): TextThread | null {
+  const t = threadAt(textThreads(text), from);
+  return t && to <= t.to ? t : null;
 }
 
-function buildToolbar(view: EditorView, canEdit: boolean, threads: boolean): { dom: HTMLElement } {
+/** Whether a bare cursor at `pos` sits on markup with actions this user has: a
+ *  suggestion (accept/reject need edit rights), or a comment thread (Reply is
+ *  anyone's). */
+function onMarkup(text: string, pos: number, canEdit: boolean): boolean {
+  if (canEdit && suggestionAround(text, pos, pos)) return true;
+  return threadAround(text, pos, pos) !== null;
+}
+
+function buildToolbar(view: EditorView, canEdit: boolean): { dom: HTMLElement } {
   const dom = document.createElement("div");
   dom.className = "cm-sel-toolbar";
   const add = (label: string, title: string, run: () => void) => {
@@ -110,32 +116,21 @@ function buildToolbar(view: EditorView, canEdit: boolean, threads: boolean): { d
     return { dom };
   }
 
-  // When the selection is wholly on one comment (its highlight or the comment
-  // span), manage that comment instead of creating a new suggestion. Reply is
-  // open to everyone who can see it; resolve/delete need edit rights.
-  const cFrom = commentTextAt(text, from);
-  const cTo = commentTextAt(text, to);
-  const onComment = cFrom && cFrom === cTo ? cFrom : null;
-  if (onComment && !threads) {
-    // Comments that live only in the text: no thread to reply in or resolved
-    // flag to set, so the one action is to delete it, as an edit here.
+  // When the selection is wholly on one comment thread (its highlight or its
+  // notes), manage that thread instead of creating a new suggestion. Reply is
+  // open to everyone who can see it and opens the comments panel's input
+  // (`mist-reply`, with the thread's position); Resolve deletes the thread from
+  // the text, so it needs edit rights.
+  const thread = threadAround(text, from, to);
+  if (thread) {
+    add("Reply", "Reply to this comment", () =>
+      window.dispatchEvent(new CustomEvent("mist-reply", { detail: thread.from })));
     if (canEdit) {
-      add("Delete", "Delete this comment", () => {
-        const changes = deleteCommentAt(view.state.doc.toString(), from);
-        if (changes.length) view.dispatch({ changes, userEvent: "input.reject", scrollIntoView: true });
+      add("Resolve", "Resolve this comment: delete it from the text", () => {
+        const now = threadAround(view.state.doc.toString(), thread.from, thread.from);
+        if (now) view.dispatch({ changes: resolveChange(now), userEvent: "input.comment", scrollIntoView: true });
         view.focus();
       });
-    }
-    return { dom };
-  }
-  if (onComment) {
-    add("Reply", "Reply to this comment", () =>
-      window.dispatchEvent(new CustomEvent("mist-reply", { detail: onComment })));
-    if (canEdit) {
-      add("Resolve", "Resolve this comment", () =>
-        window.dispatchEvent(new CustomEvent("mist-comment-resolve", { detail: onComment })));
-      add("Delete", "Delete this comment", () =>
-        window.dispatchEvent(new CustomEvent("mist-comment-delete", { detail: onComment })));
     }
     return { dom };
   }
@@ -187,18 +182,14 @@ function buildToolbar(view: EditorView, canEdit: boolean, threads: boolean): { d
  * on a suggestion or a comment, so their actions are a click away as in Docs.
  * Only a click: a cursor that typing or the arrow keys leave inside one (typing
  * a suggestion is exactly that) would keep the bar over the words being typed.
- *
- * `threads` is the comment model. The Drive editor keeps each comment as a
- * thread, so the bar offers Reply, Resolve and Delete through its panel; the
- * local editor's comments are the text alone, so it offers Delete, done here.
  */
-export function selectionToolbar(getCanEdit: () => boolean, { threads = true }: { threads?: boolean } = {}) {
+export function selectionToolbar(getCanEdit: () => boolean) {
   const tooltipsFor = (state: EditorView["state"], byClick: boolean): readonly Tooltip[] => {
     // A reading view (Final or Original) is read-only: nothing to accept, reject or comment on.
     if (state.readOnly) return [];
     const sel = state.selection.main;
-    if (sel.empty && !(byClick && onMarkup(state.doc.toString(), sel.head, getCanEdit(), threads))) return [];
-    return [{ pos: sel.from, above: true, arrow: false, create: (view) => buildToolbar(view, getCanEdit(), threads) }];
+    if (sel.empty && !(byClick && onMarkup(state.doc.toString(), sel.head, getCanEdit()))) return [];
+    return [{ pos: sel.from, above: true, arrow: false, create: (view) => buildToolbar(view, getCanEdit()) }];
   };
   const field = StateField.define<readonly Tooltip[]>({
     create: (state) => tooltipsFor(state, false),

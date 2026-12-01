@@ -26,7 +26,8 @@ import DECK_BASE_CSS from "~/styles/deck-base.css?raw";
 import { suggestMode } from "~/lib/cm-suggest";
 import { selectionToolbar } from "~/lib/cm-selection-toolbar";
 import { wordCount } from "~/lib/cm-word-count";
-import { insertCommentChange } from "~/lib/cm-comments";
+import { useTextThreads } from "~/lib/useTextThreads";
+import { useUserIdentity } from "~/lib/useUserIdentity";
 import { wrapOnSelection } from "~/lib/cm-shortcuts";
 import PlainReview from "~/components/PlainReview";
 import HelperPanel from "~/components/HelperPanel";
@@ -229,6 +230,25 @@ export default function PlainEditor({
    *  editor remains the owner; this is a copy for display, never a second
    *  source of truth. */
   const [text, setText] = useState("");
+  // Comment threads, read from the text as the room reads them. A note starts
+  // with its writer's name once they have chosen one.
+  const { user, needsName } = useUserIdentity();
+  const comments = useTextThreads({ view: editorView, text, author: needsName ? "" : user.name });
+  const { createComment, setActiveThreadId, threadAtPos } = comments;
+  // Bumped when the editor toolbar asks to reply to a thread: the review panel
+  // opens, and that thread's reply input with it.
+  const [replySignal, setReplySignal] = useState<{ id: string; n: number } | null>(null);
+  useEffect(() => {
+    const onReply = (e: Event) => {
+      const t = threadAtPos((e as CustomEvent<number>).detail);
+      if (!t) return;
+      setActiveThreadId(t.id);
+      setReviewOpen(true);
+      setReplySignal((s) => ({ id: t.id, n: (s?.n ?? 0) + 1 }));
+    };
+    window.addEventListener("mist-reply", onReply);
+    return () => window.removeEventListener("mist-reply", onReply);
+  }, [threadAtPos, setActiveThreadId]);
   /** A deck is the same document with a different preview: the source is
    *  markdown either way, and the editor does not change. */
   const deck = useMemo(() => isSlideDeck(text), [text]);
@@ -351,9 +371,7 @@ export default function PlainEditor({
     if (to > v.state.doc.length || v.state.sliceDoc(from, to) !== at.selected) {
       ({ from, to } = v.state.selection.main);
     }
-    const { changes, cursor } = insertCommentChange(v.state.doc.toString(), from, to, note);
-    v.dispatch({ changes, selection: { anchor: cursor }, userEvent: "input.comment" });
-    v.focus();
+    createComment(note, { from, to });
   };
 
   // Restore the remembered view and panel once, on the client. The server has
@@ -711,7 +729,7 @@ export default function PlainEditor({
             // The floating bar on a selection: Comment, and the three tracked
             // changes. All four write CriticMarkup into the text, so none of
             // them needs anything stored anywhere.
-            selectionToolbar(() => !conflicted.current, { threads: false }),
+            selectionToolbar(() => !conflicted.current),
             // Comments here are the text and nothing else, so no view may hide
             // one: this class keeps them on screen, set off as notes (app.css).
             EditorView.editorAttributes.of({ class: "inline-comments" }),
@@ -953,7 +971,14 @@ export default function PlainEditor({
         )}
         {reviewOpen && (
           <div className="min-h-0 w-72 shrink-0">
-            <PlainReview view={editorView} text={text} reading={reading} onClose={() => setReviewOpen(false)} />
+            <PlainReview
+              view={editorView}
+              text={text}
+              reading={reading}
+              comments={comments}
+              replySignal={replySignal}
+              onClose={() => setReviewOpen(false)}
+            />
           </div>
         )}
       </div>

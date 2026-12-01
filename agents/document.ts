@@ -12,13 +12,12 @@ import { type DriveEnv, type DriveGrant, driveConfigured } from "../app/lib/goog
 import { INTERNAL_HEADER, SHARING_TTL_MS } from "../app/shared/constants";
 import { quickHash } from "../app/shared/hash";
 import { stampDocId, isContaminated } from "../app/shared/doc-integrity";
-import { stripFrontmatter, deserializeThreads, serializeThreads, rawFrontmatter } from "../app/lib/thread-serialization";
+import { fileText, foldThreads, keepMistBlock, rawFrontmatter, stripFrontmatter } from "../app/lib/thread-serialization";
 import {
   contentKey,
   fileKey,
   keyWithoutThreads,
   saveAction,
-  threadKey,
   upstreamAction,
   type DivergeReason,
 } from "../app/lib/room-sync";
@@ -173,7 +172,50 @@ class DocumentAgent extends Agent {
       if (origin === SERVER_ORIGIN) this.broadcastUpdate(update);
     });
 
+    this.foldLegacyThreads();
     return { doc: this.doc, awareness: this.awareness };
+  }
+
+  /** The frontmatter the earliest rooms kept in their meta map, not in the text. */
+  private legacyFrontmatter(): string {
+    const legacy = this.doc!.getMap("meta").get("frontmatter");
+    return typeof legacy === "string" ? legacy : "";
+  }
+
+  /**
+   * Once per room. Until 1 December 2026 a room kept its comment threads in a
+   * `threads` map, which every save folded into the file's `mist:` block.
+   * Comments are text now, and the room's file is its text, so that block goes
+   * into the text's frontmatter, as the room's next save would have written it,
+   * and the map is emptied. A tab still running the earlier gmist may write to
+   * the map afterwards; nothing reads it.
+   */
+  private foldLegacyThreads(): void {
+    if (this.readStoredText("threadsFolded") != null || this.isContaminated()) return;
+    const doc = this.doc!;
+    const map = doc.getMap<string>("threads");
+    const threads: ThreadData[] = [];
+    map.forEach((raw) => {
+      try {
+        threads.push(JSON.parse(raw) as ThreadData);
+      } catch {
+        // a malformed entry is skipped, as the editor skipped it
+      }
+    });
+    if (map.size > 0) {
+      const text = doc.getText("body").toString();
+      const folded = foldThreads(text, threads, rawFrontmatter(text) || this.legacyFrontmatter());
+      Y.transact(
+        doc,
+        () => {
+          this.replaceBodyFromText(folded);
+          map.clear();
+        },
+        SERVER_ORIGIN,
+      );
+      this.logSync("threads-folded", `${threads.length} comment threads moved into the text's mist: block`);
+    }
+    this.storeText("threadsFolded", "1");
   }
 
   /**
@@ -441,13 +483,13 @@ class DocumentAgent extends Agent {
     }
     if (msg.type === "pull") {
       if (!editor) return;
-      const content = typeof msg.content === "string" ? msg.content : undefined;
+      const content = typeof msg.content === "string" ? keepMistBlock(msg.content, this.roomText()) : undefined;
       await this.serial(() => this.takeDrive(content));
       return;
     }
     if (msg.type === "keep") {
       if (!editor || typeof msg.content !== "string") return;
-      const content = msg.content;
+      const content = keepMistBlock(msg.content, this.roomText());
       await this.serial(() => this.keepRoom(content));
       return;
     }
@@ -459,7 +501,9 @@ class DocumentAgent extends Agent {
     // corrupted vault files, so relayed content without commitNow is ignored.
     if (!msg.commitNow) return;
 
-    this.storeText("pendingMd", msg.content);
+    // A tab opened before comments were wholly inline still folds its own
+    // `mist:` block into what it saves; the room's text holds the file's.
+    this.storeText("pendingMd", keepMistBlock(msg.content, this.roomText()));
     await this.commitPending();
   }
 
@@ -587,71 +631,19 @@ class DocumentAgent extends Agent {
     }
   }
 
-  /** The room's content as a file, built the way an editor's save builds it
-   *  (`DocumentContext`): its text with its comment threads folded in. */
+  /** The room's content as a file, as an editor's save builds it
+   *  (`DocumentContext`): its text, comments and frontmatter included. */
   private roomText(): string {
-    const doc = this.doc!;
-    const text = doc.getText("body").toString();
-    const threads: ThreadData[] = [];
-    doc.getMap<string>("threads").forEach((raw) => {
-      try {
-        threads.push(JSON.parse(raw) as ThreadData);
-      } catch {
-        // a malformed entry is skipped, as the editor skips it
-      }
-    });
-    const legacy = doc.getMap("meta").get("frontmatter");
-    return serializeThreads(text, threads, rawFrontmatter(text) || (typeof legacy === "string" ? legacy : ""));
+    return fileText(this.doc!.getText("body").toString(), this.legacyFrontmatter());
   }
 
-  /** Make the room's threads Drive's. A thread whose content is unchanged
-   *  keeps its entry and id; the rest are removed or added. */
-  private replaceThreads(incoming: ThreadData[]): void {
-    const map = this.doc!.getMap<string>("threads");
-    const idsByKey = new Map<string, string[]>();
-    map.forEach((raw, id) => {
-      try {
-        const key = threadKey(JSON.parse(raw) as ThreadData);
-        idsByKey.set(key, [...(idsByKey.get(key) ?? []), id]);
-      } catch {
-        // a malformed entry is not kept
-      }
-    });
-    const kept = new Set<string>();
-    const added: ThreadData[] = [];
-    for (const t of incoming) {
-      const id = idsByKey.get(threadKey(t))?.shift();
-      if (id) kept.add(id);
-      else added.push(t);
-    }
-    for (const id of [...map.keys()]) if (!kept.has(id)) map.delete(id);
-    for (const t of added) {
-      // Ids from deserializeThreads count from zero, so they can repeat an id
-      // already in the room; take one from the thread's content instead.
-      const stem = `d${quickHash(threadKey(t))}`;
-      let id = stem;
-      for (let n = 1; map.has(id); n++) id = `${stem}-${n}`;
-      map.set(id, JSON.stringify({ ...t, id }));
-    }
-  }
-
-  /** Bring Drive's text into the room, in the shape it was seeded in: the
-   *  file's own frontmatter verbatim (its `mist:` block removed) as the text,
-   *  and its threads in the threads map. One update, so every editor gets the
-   *  text and its comments together. */
+  /** Bring Drive's file into the room as its text, frontmatter and all. */
   private adopt(text: string, version: string | null, why: string): void {
-    const d = deserializeThreads(text);
-    Y.transact(
-      this.doc!,
-      () => {
-        this.replaceBodyFromText(serializeThreads(d.body, [], d.frontmatter));
-        this.replaceThreads(d.threads);
-      },
-      SERVER_ORIGIN,
-    );
+    const body = stripFrontmatter(text);
+    this.replaceBodyFromText(fileText(text));
     this.setBaseline(text, version);
-    this.logSync("adopt-drive", `${why}; ${d.body.length} chars`);
-    this.broadcast(JSON.stringify({ type: "reloaded", hash: quickHash(d.body) }));
+    this.logSync("adopt-drive", `${why}; ${body.length} chars`);
+    this.broadcast(JSON.stringify({ type: "reloaded", hash: quickHash(body) }));
   }
 
   private recordSaved(text: string, version: string | null): void {
@@ -1039,15 +1031,6 @@ class DocumentAgent extends Agent {
             const baseline = bound && typeof body.file === "string" ? body.file : body.content;
             this.storeText("lastCommitMd", baseline);
             this.rememberVersion(baseline);
-          }
-          if (body.threads && Array.isArray(body.threads)) {
-            const threadsMap = doc.getMap<string>("threads");
-            for (const thread of body.threads) {
-              const t = thread as { id?: string };
-              if (t.id) {
-                threadsMap.set(t.id, JSON.stringify(thread));
-              }
-            }
           }
         } catch (err) {
           // If it's an unsupported CriticMarkup error, return it

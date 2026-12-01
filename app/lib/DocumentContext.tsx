@@ -2,11 +2,10 @@ import { createContext, useContext, useState, useCallback, useMemo, useEffect, u
 import type { EditorView } from "@codemirror/view";
 import * as Y from "yjs";
 import type { CapturedSelection, DocMode, DocRole, DriveMeta } from "~/shared/types";
-import type { MatchedThread } from "~/lib/comment-threads";
+import type { TextThread } from "~/lib/cm-comments";
 import type { useYjsEditor } from "~/lib/useYjsEditor";
-import { useTextThreads } from "~/lib/useTextThreads";
-import { commentTextAt } from "~/lib/cm-comments";
-import { serializeThreads, rawFrontmatter } from "~/lib/thread-serialization";
+import { useTextThreads, type UnmountedText } from "~/lib/useTextThreads";
+import { fileText, rawFrontmatter } from "~/lib/thread-serialization";
 import { quickHash } from "~/shared/hash";
 import type { DivergeReason } from "~/lib/room-sync";
 import { useQuietPoll } from "~/lib/useQuietPoll";
@@ -119,21 +118,19 @@ export interface DocumentContextValue {
   handleCommentActiveChange: (active: boolean) => void;
   /** Insert a comment (on the captured selection, or a point at the cursor). */
   insertComment: (text: string) => void;
-  handleResolveAtCursor: () => void;
-  handleDeleteAtCursor: () => void;
 
-  // Threads
-  threads: MatchedThread[];
+  // Threads: read from the text (`cm-comments.ts`)
+  threads: TextThread[];
   activeThreadId: string | null;
   setActiveThreadId: (id: string | null) => void;
   /** Activate a thread AND scroll the editor to its markup (the panel click). */
-  jumpToThread: (thread: MatchedThread) => void;
+  jumpToThread: (thread: TextThread) => void;
   /** Bumped to ask a thread's panel to open its reply input (editor "Reply"). */
   replySignal: { id: string; n: number } | null;
   activeCommentRange: { from: number; to: number } | null;
   addReply: (threadId: string, text: string) => void;
+  /** Resolving deletes the thread from the text. */
   resolveThread: (threadId: string) => void;
-  deleteThread: (threadId: string) => void;
 
   // Editor lifecycle
   handleViewReady: (view: EditorView | null) => void;
@@ -141,7 +138,6 @@ export interface DocumentContextValue {
   /** Mark that the user themselves edited, so the save baseline freezes (called by
    *  the editor on a userEvent transaction and by the comment/thread actions). */
   markUserEdited: () => void;
-  handleCommentClick: (commentText: string) => void;
 }
 
 /**
@@ -282,39 +278,39 @@ export function DocumentProvider({
 
   const showPreview = previewToggled || previewHeld;
 
-  const {
-    threads,
-    createComment,
-    addReply,
-    resolveThread,
-    deleteThread,
-    resolveAtCursor,
-    deleteAtCursor,
-    activeThreadId,
-    setActiveThreadId,
-    activeRange,
-    jumpToThread,
-  } = useTextThreads({ doc: yjs.doc, view, text: markdown, user: yjs.user });
+  // Present unmounts the editor; a slide comment then goes straight into the
+  // Y.Text, which every editor is bound to.
+  const unmounted = useMemo<UnmountedText>(() => {
+    const ytext = yjs.doc.getText("body");
+    return {
+      read: () => ytext.toString(),
+      write: (changes) =>
+        yjs.doc.transact(() => {
+          for (const c of [...changes].sort((a, b) => b.from - a.from)) {
+            if (c.to > c.from) ytext.delete(c.from, c.to - c.from);
+            if (c.insert) ytext.insert(c.from, c.insert);
+          }
+        }),
+    };
+  }, [yjs.doc]);
+  const { threads, createComment, addReply, resolveThread, activeThreadId, setActiveThreadId, activeRange, jumpToThread, threadAtPos } =
+    useTextThreads({ view, text: markdown, author: yjs.needsName ? "" : yjs.user.name, unmounted });
   const suggests = useMemo(() => hasSuggestion(markdown), [markdown]);
   const reading = readingView(criticView, suggests);
   // Final and Original change nothing: the editor is frozen (`readingExt`), and
-  // the comment actions below refuse, since a thread lives outside the text.
+  // the comment actions below refuse.
   const readOnly = reading !== "suggestions";
 
-  // The comments panel tracks the editor: when the cursor lands inside a comment
-  // (or its highlight), that thread becomes active, and its panel scrolls itself
-  // into view. Only re-evaluated when the cursor itself moves, so activating a
-  // thread that has no markup left (a resolved one) is not undone by this.
+  // The comments panel tracks the editor: when the cursor lands inside a thread
+  // (a note or its highlight), that thread becomes active, and its panel scrolls
+  // itself into view. Only re-evaluated when the cursor itself moves.
   const lastCursorRef = useRef(-1);
   useEffect(() => {
     if (cursorOffset === lastCursorRef.current) return;
     lastCursorRef.current = cursorOffset;
-    const commentText = commentTextAt(markdown, cursorOffset);
-    const id = commentText
-      ? threads.find((t) => t.commentText === commentText)?.id ?? null
-      : null;
+    const id = threadAtPos(cursorOffset)?.id ?? null;
     setActiveThreadId((prev) => (prev === id ? prev : id));
-  }, [cursorOffset, markdown, threads, setActiveThreadId]);
+  }, [cursorOffset, threadAtPos, setActiveThreadId]);
 
   const setMode = useCallback((m: DocMode) => setOwnMode(m), []);
   // The S chord: the other mode, back on the marked-up text.
@@ -330,9 +326,9 @@ export function DocumentProvider({
   const sendDoc = useCallback(
     (commitNow: boolean) => {
       if (!backed) return;
-      yjs.transport.send(serializeThreads(markdown, threads, frontmatter), commitNow);
+      yjs.transport.send(fileText(markdown, frontmatter), commitNow);
     },
-    [backed, yjs.transport, markdown, threads, frontmatter],
+    [backed, yjs.transport, markdown, frontmatter],
   );
 
   const saveNow = useCallback(() => sendDoc(true), [sendDoc]);
@@ -363,12 +359,12 @@ export function DocumentProvider({
   // alongside is the document as it is here.
   const keepThisVersion = useCallback(() => {
     if (role !== "edit") return;
-    yjs.transport.keep(serializeThreads(markdown, threads, frontmatter));
-  }, [role, yjs.transport, markdown, threads, frontmatter]);
+    yjs.transport.keep(fileText(markdown, frontmatter));
+  }, [role, yjs.transport, markdown, frontmatter]);
   const loadDriveVersion = useCallback(() => {
     if (role !== "edit") return;
-    yjs.transport.pull(serializeThreads(markdown, threads, frontmatter));
-  }, [role, yjs.transport, markdown, threads, frontmatter]);
+    yjs.transport.pull(fileText(markdown, frontmatter));
+  }, [role, yjs.transport, markdown, frontmatter]);
 
   // SAVE / DIRTY STATE MACHINE (Drive-backed docs). The badge is driven by a few
   // interacting flags; the lifecycle is:
@@ -409,20 +405,18 @@ export function DocumentProvider({
     setUserEdited(true);
   }, []);
   const currentHash = useMemo(
-    () => (backed ? quickHash(serializeThreads(markdown, threads, frontmatter)) : null),
-    [backed, markdown, threads, frontmatter],
+    () => (backed ? quickHash(fileText(markdown, frontmatter)) : null),
+    [backed, markdown, frontmatter],
   );
 
   // The freshly opened content came from the backend, so it is already saved.
   // Baseline against the editor's OWN serialization (currentHash), NOT the file
-  // bytes on Drive. The editor body carries no `mist:` block (threads live in a
-  // map) and serializeThreads reformats the YAML, so the editor's serialization
-  // and the stored file differ cosmetically even when the content is identical,
-  // and comparing across the two flashed a spurious "Saving" (plus a real write)
-  // on every open of a commented doc. Keep re-baselining through the post-sync
-  // settle (the body, the `threads` map and the legacy `meta` map land on separate
-  // ticks, and useTextThreads may auto-create thread metadata), and FREEZE on the
-  // user's first edit; from then on currentHash drives the unsaved badge.
+  // bytes on Drive, which can differ cosmetically (a blank line after the
+  // frontmatter, line endings), and comparing across the two flashed a spurious
+  // "Saving" (plus a real write) on open. Keep re-baselining through the
+  // post-sync settle (the body and the legacy `meta` map land on separate
+  // ticks), and FREEZE on the user's first edit; from then on currentHash
+  // drives the unsaved badge.
   useEffect(() => {
     if (!backed || userEditedRef.current || !yjs.synced || !markdown) return;
     if (currentHash !== lastCommittedHash) {
@@ -653,14 +647,6 @@ export function DocumentProvider({
   // (an identity, no serialization), so save and preview read it directly.
   const setEditorText = useCallback((text: string) => setMarkdown(text), []);
 
-  const handleCommentClick = useCallback(
-    (commentText: string) => {
-      const match = threads.find((t) => t.commentText === commentText);
-      if (match) setActiveThreadId(activeThreadId === match.id ? null : match.id);
-    },
-    [threads, activeThreadId, setActiveThreadId],
-  );
-
   const openCommentInput = useCallback(() => {
     if (readOnly) return;
     setCommentSlide(null);
@@ -697,19 +683,18 @@ export function DocumentProvider({
     return () => window.removeEventListener("mist-comment", onComment);
   }, [openCommentInput]);
 
-  // The editor toolbar's "Reply" (selection over a comment) posts this: activate
-  // that thread and signal its panel to open a reply input.
+  // The editor toolbar's "Reply" (a click on a thread) posts the thread's
+  // position: activate it and signal its panel to open a reply input.
   useEffect(() => {
     const onReply = (e: Event) => {
-      const commentText = (e as CustomEvent<string>).detail;
-      const match = threads.find((t) => t.commentText === commentText);
+      const match = threadAtPos((e as CustomEvent<number>).detail);
       if (!match) return;
       setActiveThreadId(match.id);
       setReplySignal((s) => ({ id: match.id, n: (s?.n ?? 0) + 1 }));
     };
     window.addEventListener("mist-reply", onReply);
     return () => window.removeEventListener("mist-reply", onReply);
-  }, [threads, setActiveThreadId]);
+  }, [threadAtPos, setActiveThreadId]);
 
   // Insert a comment on the captured selection (or a point at the cursor).
   const insertComment = useCallback(
@@ -730,37 +715,16 @@ export function DocumentProvider({
     [createComment, commentSelection, commentSlide, yjs.doc, markUserEdited, readOnly],
   );
 
-  // Thread-metadata edits (reply, resolve/unresolve, delete) can change only the
-  // Yjs threads map without touching the editor text, so the editor's user-edit
-  // signal would miss them. Mark the edit here so the save baseline freezes and
-  // the change is written back.
+  // A reply or a resolve is an edit to the text, which the editor marks as the
+  // user's; with no editor (Present) it is marked here.
   const addReplyEdited = useCallback(
     (threadId: string, text: string) => { if (readOnly) return; markUserEdited(); addReply(threadId, text); },
     [addReply, markUserEdited, readOnly],
   );
   const resolveThreadEdited = useCallback(
-    (threadId: string) => { if (readOnly) return; markUserEdited(); resolveThread(threadId); },
-    [resolveThread, markUserEdited, readOnly],
+    (threadId: string) => { if (readOnly || role !== "edit") return; markUserEdited(); resolveThread(threadId); },
+    [resolveThread, markUserEdited, readOnly, role],
   );
-  const deleteThreadEdited = useCallback(
-    (threadId: string) => { if (readOnly) return; markUserEdited(); deleteThread(threadId); },
-    [deleteThread, markUserEdited, readOnly],
-  );
-
-  // The editor toolbar's comment Resolve/Delete (selection over a comment) post
-  // these with the comment text, so they resolve/delete the matching thread (and
-  // its inline markup) by content, no reliance on cursor position.
-  useEffect(() => {
-    const find = (e: Event) => threads.find((t) => t.commentText === (e as CustomEvent<string>).detail);
-    const onResolve = (e: Event) => { const t = find(e); if (t) resolveThreadEdited(t.id); };
-    const onDelete = (e: Event) => { const t = find(e); if (t) deleteThreadEdited(t.id); };
-    window.addEventListener("mist-comment-resolve", onResolve);
-    window.addEventListener("mist-comment-delete", onDelete);
-    return () => {
-      window.removeEventListener("mist-comment-resolve", onResolve);
-      window.removeEventListener("mist-comment-delete", onDelete);
-    };
-  }, [threads, resolveThreadEdited, deleteThreadEdited]);
 
   const handleCommentActiveChange = useCallback(
     (active: boolean) => {
@@ -775,9 +739,6 @@ export function DocumentProvider({
     },
     [openCommentInput],
   );
-
-  const handleResolveAtCursor = useCallback(() => { if (readOnly) return; markUserEdited(); resolveAtCursor(); }, [resolveAtCursor, markUserEdited, readOnly]);
-  const handleDeleteAtCursor = useCallback(() => { if (readOnly) return; markUserEdited(); deleteAtCursor(); }, [deleteAtCursor, markUserEdited, readOnly]);
 
   // The range to tint for the active comment, derived from the live text.
   const activeCommentRange = activeRange;
@@ -833,8 +794,6 @@ export function DocumentProvider({
     commentSlideLabel: commentSlide?.label ?? null,
     handleCommentActiveChange,
     insertComment,
-    handleResolveAtCursor,
-    handleDeleteAtCursor,
     threads,
     activeThreadId,
     setActiveThreadId,
@@ -843,11 +802,9 @@ export function DocumentProvider({
     activeCommentRange,
     addReply: addReplyEdited,
     resolveThread: resolveThreadEdited,
-    deleteThread: deleteThreadEdited,
     handleViewReady,
     setEditorText,
     markUserEdited,
-    handleCommentClick,
   };
 
   return (

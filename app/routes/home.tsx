@@ -2,7 +2,7 @@ import { useRef, useCallback, useEffect, useState } from "react";
 import { useNavigate } from "react-router";
 import type { Route } from "./+types/home";
 import { APP_NAME, generateDocumentId } from "~/shared/constants";
-import { deserializeThreads, serializeThreads } from "~/lib/thread-serialization";
+import { fileText } from "~/lib/thread-serialization";
 import { getRecentRooms, removeRecentRoom, type RecentRoom } from "~/lib/room-recent";
 import ThemeSelector from "~/components/ThemeSelector";
 import DriveBrowser from "~/components/DriveBrowser";
@@ -63,10 +63,8 @@ export default function Home(_props: Route.ComponentProps) {
 
   const handleUpload = useCallback(
     async (file: File) => {
-      // The agent seeds content verbatim, so the file's own frontmatter goes
-      // back into it (threads travel separately, as in /new).
-      const { body, threads, frontmatter } = deserializeThreads(await file.text());
-      await createRoom({ content: serializeThreads(body, [], frontmatter), threads });
+      // The room's text is the file, frontmatter and comments included.
+      await createRoom({ content: fileText(await file.text()) });
     },
     [createRoom],
   );

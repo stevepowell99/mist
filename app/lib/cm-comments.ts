@@ -1,80 +1,111 @@
-import { criticSpans } from "./critic";
-import type { DocumentComment } from "./comment-threads";
+import { criticSpans, type CriticSpan } from "./critic";
+import { quickHash } from "~/shared/hash";
 
 /**
- * Comment scanning for the CodeMirror 6 / Y.Text core (#13). In the text model
- * a comment is literal `{>>...<<}`, optionally preceded by a highlight
- * `{==...==}` over the commented text. Because the delimiters are real text in
- * the Y.Text CRDT, they move with concurrent edits on their own, so there is no
- * separate anchor to maintain: we just re-scan. Thread metadata (author,
- * replies, resolved) still lives in the Yjs `threads` map and is matched to
- * these spans by `matchThreadsToComments`, exactly as the TipTap path does.
+ * Comments, in both editors, are text and nothing else. A comment thread is an
+ * optional highlight over the words it is about, then one or more CriticMarkup
+ * notes written straight after one another:
  *
- * `position`/`endPosition` are plain document offsets, which are also
- * CodeMirror positions, so the panel can scroll and select directly.
+ *     {==the words==}{>>Steve: tighten this<<}{>>Gabriele: agreed<<}
+ *
+ * The first note is the comment and the rest are replies, each starting with
+ * its writer's name (`commentNote`). Resolving a thread deletes it, so its
+ * history is the file's own (Drive's versions, or git). Because the markup is
+ * real text, a thread moves with every edit around it, in the room's CRDT and
+ * on disk alike, and there is nothing beside it to keep in step.
+ *
+ * Offsets are plain document offsets, which are also CodeMirror positions.
  */
-export function scanTextComments(text: string): DocumentComment[] {
+export interface TextThread {
+  /** From the highlight and the first note, with a count for repeats, so it
+   *  survives edits elsewhere and a reply. */
+  id: string;
+  /** The start of the highlight, or of the first note. */
+  from: number;
+  /** The end of the last note. */
+  to: number;
+  highlight: { from: number; to: number; contentFrom: number; contentTo: number; text: string } | null;
+  notes: { from: number; to: number; text: string }[];
+}
+
+const note = (text: string, s: CriticSpan) => ({ from: s.from, to: s.to, text: text.slice(s.contentFrom, s.contentTo) });
+
+/** Every comment thread in `text`, in document order. */
+export function textThreads(text: string): TextThread[] {
   const spans = criticSpans(text);
-  const comments: DocumentComment[] = [];
+  const threads: TextThread[] = [];
   for (let i = 0; i < spans.length; i++) {
     const s = spans[i];
     if (s.type !== "comment") continue;
+    const last = threads[threads.length - 1];
+    if (last && last.to === s.from) {
+      last.notes.push(note(text, s));
+      last.to = s.to;
+      continue;
+    }
     const prev = spans[i - 1];
-    const highlightText =
-      prev && prev.type === "highlight" && prev.to === s.from
-        ? text.slice(prev.contentFrom, prev.contentTo)
-        : undefined;
-    comments.push({
-      commentText: text.slice(s.contentFrom, s.contentTo),
-      highlightText,
-      position: s.from,
-      endPosition: s.to,
+    const hl = prev && prev.type === "highlight" && prev.to === s.from ? prev : null;
+    threads.push({
+      id: "",
+      from: hl ? hl.from : s.from,
+      to: s.to,
+      highlight: hl
+        ? { from: hl.from, to: hl.to, contentFrom: hl.contentFrom, contentTo: hl.contentTo, text: text.slice(hl.contentFrom, hl.contentTo) }
+        : null,
+      notes: [note(text, s)],
     });
   }
-  return comments;
+  const seen = new Map<string, number>();
+  for (const t of threads) {
+    const sig = quickHash(`${t.highlight?.text ?? ""}\u0000${t.notes[0].text}`);
+    const nth = seen.get(sig) ?? 0;
+    seen.set(sig, nth + 1);
+    t.id = `t${sig}-${nth}`;
+  }
+  return threads;
 }
 
-/** The range to tint when a thread is active: the highlighted text if the
- *  comment has one, otherwise the comment span itself. Null if not found. */
-export function activeRangeFor(
-  text: string,
-  commentText: string,
-  highlightText?: string,
-): { from: number; to: number } | null {
-  const spans = criticSpans(text);
-  for (let i = 0; i < spans.length; i++) {
-    const s = spans[i];
-    if (s.type !== "comment") continue;
-    if (text.slice(s.contentFrom, s.contentTo) !== commentText) continue;
-    const prev = spans[i - 1];
-    if (highlightText !== undefined && prev && prev.type === "highlight" && prev.to === s.from) {
-      return { from: prev.contentFrom, to: prev.contentTo };
-    }
-    return { from: s.from, to: s.to };
-  }
-  return null;
+/** The thread at a document position: on its highlight or one of its notes. */
+export function threadAt(threads: TextThread[], pos: number): TextThread | null {
+  return threads.find((t) => pos >= t.from && pos <= t.to) ?? null;
 }
 
-/** The comment text at a document position: the cursor is inside the comment
- *  span, or inside its paired highlight. Null if not on a comment. */
-export function commentTextAt(text: string, pos: number): string | null {
-  const spans = criticSpans(text);
-  for (let i = 0; i < spans.length; i++) {
-    const s = spans[i];
-    if (s.type !== "comment") continue;
-    if (pos >= s.from && pos <= s.to) return text.slice(s.contentFrom, s.contentTo);
-    const prev = spans[i - 1];
-    if (prev && prev.type === "highlight" && prev.to === s.from && pos >= prev.from && pos <= prev.to) {
-      return text.slice(s.contentFrom, s.contentTo);
-    }
-  }
-  return null;
+/** The range to tint for an active thread: its highlighted words, or itself. */
+export function threadRange(t: TextThread): { from: number; to: number } {
+  return t.highlight ? { from: t.highlight.contentFrom, to: t.highlight.contentTo } : { from: t.from, to: t.to };
+}
+
+/**
+ * A note's text as written into the file: the writer's name first, when there
+ * is one, then the words on one line. A note's closing `<<}` inside the words
+ * would end it early, so it is broken up.
+ */
+export function commentNote(author: string, words: string): string {
+  const body = words.replace(/\s*\n\s*/g, " ").replace(/<<\}/g, "<< }").trim();
+  const name = author.replace(/[\n:]/g, " ").trim();
+  return name ? `${name}: ${body}` : body;
 }
 
 export interface CommentChange {
   changes: { from: number; to: number; insert: string }[];
   /** Cursor after applying, placed just inside the comment for a point note. */
   cursor: number;
+}
+
+/** A reply: a note straight after the thread's last one. */
+export function replyChange(t: TextThread, noteText: string): CommentChange {
+  const insert = `{>>${noteText}<<}`;
+  return { changes: [{ from: t.to, to: t.to, insert }], cursor: t.to + insert.length };
+}
+
+/** Resolving a thread deletes it: every note goes, and the highlight is
+ *  unwrapped back to the plain words rather than left marking nothing. */
+export function resolveChange(t: TextThread): { from: number; to: number; insert: string }[] {
+  if (!t.highlight) return [{ from: t.from, to: t.to, insert: "" }];
+  return [
+    { from: t.highlight.from, to: t.highlight.contentFrom, insert: "" },
+    { from: t.highlight.contentTo, to: t.to, insert: "" },
+  ];
 }
 
 /** The nearest position at or after `pos` that is outside every CriticMarkup
@@ -104,6 +135,8 @@ function outsideMarkup(text: string, pos: number): number {
  * the user seeing it, and wrapping that selection would cut the other span in
  * two and break both. Such a selection gets a point comment after it instead,
  * and a point comment whose position is inside a span moves to the span's end.
+ * A point comment that would land straight after another thread's last note is
+ * kept apart by a space, or it would read as a reply to it.
  */
 export function insertCommentChange(
   text: string,
@@ -114,7 +147,8 @@ export function insertCommentChange(
   const crossesMarkup = from < to && criticSpans(text).some((s) => s.from < to && s.to > from);
   if (from === to || crossesMarkup) {
     const at = outsideMarkup(text, to);
-    const insert = `{>>${note}<<}`;
+    const joins = textThreads(text).some((t) => t.to === at);
+    const insert = `${joins ? " " : ""}{>>${note}<<}`;
     return { changes: [{ from: at, to: at, insert }], cursor: at + insert.length };
   }
   const selected = text.slice(from, to);
@@ -156,70 +190,4 @@ export function slideCommentChange(text: string, slideStart: number, note: strin
   const next = lineAfter(at);
   const insert = `\n${comment}${next === null || next.trim() === "" ? "" : "\n"}`;
   return { changes: [{ from: at, to: at, insert }], cursor: at + 1 + comment.length };
-}
-
-/**
- * The change that deletes the comment at `pos` (inside the comment span or the
- * highlight it annotates), for an editor whose comments live only in the text:
- * there is no thread or resolved flag, so dealing with a comment means deleting
- * it. A highlight just before it, blank gap allowed, is unwrapped rather than
- * left marking nothing. Empty if `pos` is not on a comment.
- */
-export function deleteCommentAt(
-  text: string,
-  pos: number,
-): { from: number; to: number; insert: string }[] {
-  const spans = criticSpans(text);
-  for (let i = 0; i < spans.length; i++) {
-    const s = spans[i];
-    if (s.type !== "comment") continue;
-    const prev = spans[i - 1];
-    const hl =
-      prev && prev.type === "highlight" && text.slice(prev.to, s.from).trim() === "" ? prev : null;
-    const onIt = (pos >= s.from && pos <= s.to) || (hl !== null && pos >= hl.from && pos <= hl.to);
-    if (!onIt) continue;
-    return hl
-      ? [
-          { from: hl.from, to: hl.contentFrom, insert: "" },
-          { from: hl.contentTo, to: s.to, insert: "" },
-        ]
-      : [{ from: s.from, to: s.to, insert: "" }];
-  }
-  return [];
-}
-
-/**
- * The change that removes a comment's inline markup (used on resolve/delete):
- * drop the `{>>...<<}` entirely and, if present, unwrap the preceding
- * `{==...==}` highlight back to its plain text. Returns an empty list if the
- * comment is no longer in the document.
- */
-export function removeCommentChange(
-  text: string,
-  commentText: string,
-  highlightText?: string,
-): { from: number; to: number; insert: string }[] {
-  const spans = criticSpans(text);
-  for (let i = 0; i < spans.length; i++) {
-    const s = spans[i];
-    if (s.type !== "comment") continue;
-    if (text.slice(s.contentFrom, s.contentTo) !== commentText) continue;
-    const changes = [{ from: s.from, to: s.to, insert: "" }];
-    const prev = spans[i - 1];
-    if (
-      highlightText !== undefined &&
-      prev &&
-      prev.type === "highlight" &&
-      prev.to === s.from
-    ) {
-      // unwrap the highlight: replace the whole span with its inner content
-      changes.unshift({
-        from: prev.from,
-        to: prev.to,
-        insert: text.slice(prev.contentFrom, prev.contentTo),
-      });
-    }
-    return changes;
-  }
-  return [];
 }

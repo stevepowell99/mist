@@ -319,22 +319,20 @@ describe("DocumentAgent", () => {
       cleanup(client);
     });
 
-    it("imports threads into Y.Map", async () => {
+    it("ignores a threads list sent by an earlier client: comments are the text", async () => {
       const thread = { id: "t-1", commentText: "good point", replies: [] };
       await agent.onRequest(
         new Request("https://do/", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ content: "text", threads: [thread] }),
+          body: JSON.stringify({ content: "text {>>good point<<}", threads: [thread] }),
         }),
       );
 
       const client = connectYjsClient();
       await flush();
-      const stored = JSON.parse(
-        client.doc.getMap<string>("threads").get("t-1")!,
-      );
-      expect(stored.commentText).toBe("good point");
+      expect(client.doc.getText("body").toString()).toBe("text {>>good point<<}");
+      expect(client.doc.getMap<string>("threads").size).toBe(0);
       cleanup(client);
     });
 

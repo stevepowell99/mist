@@ -1,4 +1,4 @@
-import { useState, useCallback } from "react";
+import { useCallback } from "react";
 import { useDocument } from "~/lib/DocumentContext";
 import ThreadPanel from "~/components/ThreadPanel";
 import { readingNote } from "~/lib/reading";
@@ -11,15 +11,13 @@ export default function ThreadList() {
     jumpToThread,
     addReply: onReply,
     resolveThread: onResolve,
-    deleteThread: onDelete,
     openCommentInput: onNewComment,
     commentActive,
     replySignal,
     reading,
+    role,
   } = useDocument();
   const readOnly = reading !== "suggestions";
-
-  const [showResolved, setShowResolved] = useState(false);
 
   // Clicking a thread scrolls the editor to its markup (and selects it); clicking
   // the active one again just deselects.
@@ -32,15 +30,11 @@ export default function ThreadList() {
     [threads, jumpToThread, setActiveThreadId],
   );
 
-  const openThreads = threads.filter((t) => !t.resolved);
-  const resolvedThreads = threads.filter((t) => t.resolved);
-  const visibleThreads = showResolved ? threads : openThreads;
-
   return (
     <div className="flex flex-col">
       <div className="flex items-center justify-between px-3 py-2">
         <span className="text-sm uppercase tracking-wider text-muted">
-          Comments ({openThreads.length})
+          Comments ({threads.length})
         </span>
         {!readOnly && <button
           onClick={onNewComment}
@@ -57,13 +51,13 @@ export default function ThreadList() {
       </div>
       {readOnly && <p className="px-3 pb-2 text-sm text-muted">{readingNote(reading)}</p>}
 
-      {visibleThreads.length === 0 && !showResolved && (
+      {threads.length === 0 && (
         <div className="px-3 py-6 text-center text-muted">
           No comments yet
         </div>
       )}
 
-      {visibleThreads.map((thread) => (
+      {threads.map((thread) => (
         <div key={thread.id} className="border-b border-border">
           <ThreadPanel
             thread={thread}
@@ -71,23 +65,12 @@ export default function ThreadList() {
             onSelect={onSelectThread}
             onReply={onReply}
             onResolve={onResolve}
-            onDelete={onDelete}
             readOnly={readOnly}
+            canResolve={role === "edit"}
             openReplyNonce={replySignal?.id === thread.id ? replySignal.n : 0}
           />
         </div>
       ))}
-
-      {resolvedThreads.length > 0 && (
-        <button
-          onClick={() => setShowResolved((v) => !v)}
-          className="cursor-pointer px-3 py-2 text-left text-sm text-muted transition-colors hover:bg-border"
-        >
-          {showResolved
-            ? "Hide resolved"
-            : `Show resolved (${resolvedThreads.length})`}
-        </button>
-      )}
     </div>
   );
 }

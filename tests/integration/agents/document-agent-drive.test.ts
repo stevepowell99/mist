@@ -504,34 +504,31 @@ describe("DocumentAgent on a Drive file", () => {
     });
   });
 
-  describe("frontmatter and comment threads", () => {
-    /** A commented file as `serializeThreads` writes it: own frontmatter, a
-     *  `mist:` block with one thread (optionally a reply), then the body. */
-    const doc = (opts: { theme?: string; reply?: string; created?: string | null; body?: string } = {}) =>
-      "---\n" +
-      `theme: ${opts.theme ?? "a"}\n` +
+  describe("frontmatter and comments", () => {
+    /** A commented file: its own frontmatter, a `mist:` block as gmist wrote
+     *  comment threads until 1 December 2026, then a body whose comment
+     *  threads are inline notes. */
+    const legacyBlock =
       "mist:\n  threads:\n" +
       "    - comment: check this\n      author: Steve\n      color: \"#f00\"\n" +
-      (opts.created === null ? "" : `      created: ${opts.created ?? "2026-11-30T10:00:00.000Z"}\n`) +
-      "      resolved: false\n" +
-      (opts.reply
-        ? `      replies:\n        - author: Ana\n          color: "#0f0"\n          text: ${opts.reply}\n          created: 2026-11-30T11:00:00.000Z\n`
-        : "") +
+      "      created: 2026-11-30T10:00:00.000Z\n" +
+      "      resolved: false\n";
+    const doc = (opts: { theme?: string; notes?: string; extra?: string } = {}) =>
+      "---\n" +
+      `theme: ${opts.theme ?? "a"}\n` +
+      legacyBlock +
       "---\n\n" +
-      (opts.body ?? "# Agenda\n\n- welcome{>>check this<<}\n- strands\n");
+      `# Agenda\n\n- welcome{>>check this<<}${opts.notes ?? ""}\n- strands${opts.extra ?? ""}\n`;
 
-    /** Seed the way `importDriveFileToRoom` does: the editor text without the
-     *  `mist:` block, the threads apart, and the whole file as read. */
+    /** Seed the way `importDriveFileToRoom` does: the file as the room's text,
+     *  and as its baseline. */
     async function seedAsImport(f: FakeFile) {
-      const { deserializeThreads, serializeThreads } = await import("../../../app/lib/thread-serialization");
-      const d = deserializeThreads(f.text);
       const res = await agent.onRequest(
         new Request("https://do/", {
           method: "POST",
           headers: { "Content-Type": "application/json", [INTERNAL_HEADER]: SESSION_SECRET },
           body: JSON.stringify({
-            content: serializeThreads(d.body, [], d.frontmatter),
-            threads: d.threads,
+            content: f.text,
             file: f.text,
             drive: { fileId: FILE_ID, name: f.name, folderId: f.folderId },
             driveVersion: f.version,
@@ -541,19 +538,11 @@ describe("DocumentAgent on a Drive file", () => {
       return (await res.json()) as { editKey: string; suggestKey: string };
     }
 
-    function threadsMap(): Map<string, string> {
-      return (agent as unknown as { doc: { getMap(n: string): Map<string, string> } }).doc.getMap("threads");
-    }
-
-    function roomThreads(): { commentText: string; replies: { text: string }[] }[] {
-      return [...threadsMap().values()].map((s) => JSON.parse(s));
-    }
-
-    /** What the editor sends to save, or to choose: its text with its threads
-     *  (`DocumentContext`: `serializeThreads(markdown, threads, frontmatter)`). */
+    /** What the editor sends to save, or to choose: the room's text as a file
+     *  (`DocumentContext`: `fileText(markdown, frontmatter)`). */
     async function serialized(): Promise<string> {
-      const { serializeThreads, rawFrontmatter } = await import("../../../app/lib/thread-serialization");
-      return serializeThreads(body(), [...threadsMap().values()].map((s) => JSON.parse(s)), rawFrontmatter(body()));
+      const { fileText } = await import("../../../app/lib/thread-serialization");
+      return fileText(body());
     }
 
     async function save(conn: { id: string }) {
@@ -565,12 +554,8 @@ describe("DocumentAgent on a Drive file", () => {
       await control(conn, { type: "check" });
     }
 
-    /** A reply typed in the room and not yet saved. */
-    function replyInRoom(text: string) {
-      const [id, raw] = [...threadsMap().entries()][0];
-      const t = JSON.parse(raw);
-      t.replies.push({ id: "r-room", author: { name: "Ben", color: "#00f", colorLight: "#00f" }, text, createdAt: Date.now() });
-      threadsMap().set(id, JSON.stringify(t));
+    function threadsMap(): Map<string, string> {
+      return (agent as unknown as { doc: { getMap(n: string): Map<string, string> } }).doc.getMap("threads");
     }
 
     beforeEach(() => {
@@ -584,28 +569,19 @@ describe("DocumentAgent on a Drive file", () => {
       await poll(conn);
       editOutside(f, f.text); // a re-upload: same bytes, new revision
       await poll(conn);
+      expect(body()).toBe(f.text);
       expect(events("diverged")).toHaveLength(0);
       expect(events("reloaded")).toHaveLength(0);
       expect(f.writes).toHaveLength(0);
-    });
-
-    it("a thread written without a timestamp does not make the room look edited", async () => {
-      const f = makeFile(FILE_ID, doc({ created: null }));
-      keys = await seedAsImport(f);
-      const conn = await connect();
-      editOutside(f, doc({ created: null, body: "# Agenda\n\n- welcome{>>check this<<}\n- strands\n- outside\n" }));
-      await poll(conn);
-      expect(events("diverged")).toHaveLength(0);
-      expect(body()).toContain("- outside");
     });
 
     it("an outside reply alone, with nothing unsaved: the room takes it, and the next save keeps it", async () => {
       const f = makeFile(FILE_ID, doc());
       keys = await seedAsImport(f);
       const conn = await connect();
-      editOutside(f, doc({ reply: "agreed outside" }));
+      editOutside(f, doc({ notes: "{>>Ana: agreed outside<<}" }));
       await poll(conn);
-      expect(roomThreads()[0].replies.map((r) => r.text)).toEqual(["agreed outside"]);
+      expect(body()).toContain("{>>check this<<}{>>Ana: agreed outside<<}");
       expect(events("diverged")).toHaveLength(0);
 
       type("- strands", " (room edit)");
@@ -626,15 +602,16 @@ describe("DocumentAgent on a Drive file", () => {
       type("- strands", " (room edit)");
       await save(conn);
       expect(f.text).toContain("theme: b");
+      expect(f.text).toContain(legacyBlock);
       expect(f.text).toContain("(room edit)");
     });
 
-    it("an outside reply alone while the room has an edit: nothing is written, and the room asks", async () => {
+    it("an outside reply alone while the room has a reply of its own: nothing is written, and the room asks", async () => {
       const f = makeFile(FILE_ID, doc());
       keys = await seedAsImport(f);
       const conn = await connect();
-      type("- strands", " (room edit)");
-      editOutside(f, doc({ reply: "agreed outside" }));
+      type("{>>check this<<}", "{>>Ben: from the room<<}");
+      editOutside(f, doc({ notes: "{>>Ana: agreed outside<<}" }));
       await poll(conn);
       await save(conn);
       expect(f.writes).toHaveLength(0);
@@ -642,27 +619,15 @@ describe("DocumentAgent on a Drive file", () => {
       expect(events("diverged").at(-1)?.msg.reason).toBe("both");
     });
 
-    it("a reply added in the room and not saved counts as an edit: an outside change makes the room ask", async () => {
+    it("Load Drive's version brings Drive's text in, and the room's version, its reply included, is saved alongside", async () => {
       const f = makeFile(FILE_ID, doc());
       keys = await seedAsImport(f);
       const conn = await connect();
-      replyInRoom("from the room");
-      editOutside(f, doc({ theme: "b" }));
-      await poll(conn);
-      expect(events("diverged").at(-1)?.msg.reason).toBe("both");
-      expect(roomThreads()[0].replies.map((r) => r.text)).toEqual(["from the room"]);
-      expect(f.writes).toHaveLength(0);
-    });
-
-    it("Load Drive's version brings Drive's threads in, and the room's version, its reply included, is saved alongside", async () => {
-      const f = makeFile(FILE_ID, doc());
-      keys = await seedAsImport(f);
-      const conn = await connect();
-      replyInRoom("from the room");
-      editOutside(f, doc({ reply: "agreed outside" }));
+      type("{>>check this<<}", "{>>Ben: from the room<<}");
+      editOutside(f, doc({ notes: "{>>Ana: agreed outside<<}" }));
       await poll(conn);
       await control(conn, { type: "pull", content: await serialized() });
-      expect(roomThreads()[0].replies.map((r) => r.text)).toEqual(["agreed outside"]);
+      expect(body()).toBe(f.text);
       expect(f.siblings).toEqual([expect.objectContaining({ tag: "gmist unsaved" })]);
       expect(f.siblings[0].text).toContain("from the room");
       expect(f.writes).toHaveLength(0);
@@ -672,8 +637,8 @@ describe("DocumentAgent on a Drive file", () => {
       const f = makeFile(FILE_ID, doc());
       keys = await seedAsImport(f);
       const conn = await connect();
-      replyInRoom("from the room");
-      editOutside(f, doc({ reply: "agreed outside" }));
+      type("{>>check this<<}", "{>>Ben: from the room<<}");
+      editOutside(f, doc({ notes: "{>>Ana: agreed outside<<}" }));
       await poll(conn);
       await control(conn, { type: "keep", content: await serialized() });
       expect(f.siblings).toEqual([expect.objectContaining({ tag: "drive copy" })]);
@@ -681,37 +646,74 @@ describe("DocumentAgent on a Drive file", () => {
       expect(f.text).toContain("from the room");
     });
 
-    it("adopting keeps the room's entry for a thread that did not change", async () => {
+    it("a save from a tab running the earlier gmist keeps the file's mist: block", async () => {
       const f = makeFile(FILE_ID, doc());
       keys = await seedAsImport(f);
       const conn = await connect();
-      const before = [...threadsMap().keys()];
-      editOutside(f, doc({ body: "# Agenda\n\n- welcome{>>check this<<}\n- strands\n- outside\n" }));
-      await poll(conn);
-      expect(body()).toContain("- outside");
-      expect([...threadsMap().keys()]).toEqual(before);
+      type("- strands", " (room edit)");
+      // That gmist folded its own threads map into what it saved.
+      const rebuilt = (await serialized()).replace(legacyBlock, "mist:\n  threads:\n    - comment: rebuilt\n");
+      await control(conn, { type: "doc", content: rebuilt, commitNow: true });
+      expect(f.writes).toHaveLength(1);
+      expect(f.text).toContain(legacyBlock);
+      expect(f.text).not.toContain("rebuilt");
+      expect(f.text).toContain("(room edit)");
     });
 
-    it("a room seeded before baselines held the whole file takes Drive's file as its baseline once, and asks nothing", async () => {
-      const f = makeFile(FILE_ID, doc());
-      const { deserializeThreads, serializeThreads } = await import("../../../app/lib/thread-serialization");
-      const d = deserializeThreads(f.text);
-      // As rooms were seeded until now: no `file`, so the baseline lacks the
-      // `mist:` block, and no record of the versions seen.
+    /** A room as gmist made it until 1 December 2026: the text without the
+     *  `mist:` block, the threads in a map, and (if `oldBaseline`) a baseline
+     *  that left the block out too. Loaded afresh, as after a deploy. */
+    async function legacyRoom(f: FakeFile, oldBaseline: boolean) {
+      const { stripMistKey, rawFrontmatter, stripFrontmatter } = await import("../../../app/lib/thread-serialization");
+      const text = `---\n${stripMistKey(rawFrontmatter(f.text))}---\n\n${stripFrontmatter(f.text)}`;
       const res = await agent.onRequest(
         new Request("https://do/", {
           method: "POST",
           headers: { "Content-Type": "application/json", [INTERNAL_HEADER]: SESSION_SECRET },
           body: JSON.stringify({
-            content: serializeThreads(d.body, [], d.frontmatter),
-            threads: d.threads,
+            content: text,
+            ...(oldBaseline ? {} : { file: f.text }),
             drive: { fileId: FILE_ID, name: f.name, folderId: f.folderId },
             driveVersion: f.version,
           }),
         }),
       );
       keys = (await res.json()) as { editKey: string; suggestKey: string };
-      storeFor("test-doc").delete("seenVersions");
+      threadsMap().set(
+        "c1",
+        JSON.stringify({
+          id: "c1",
+          commentText: "check this",
+          author: { name: "Steve", color: "#f00", colorLight: "#f00" },
+          createdAt: Date.parse("2026-11-30T10:00:00.000Z"),
+          resolved: false,
+          replies: [],
+        }),
+      );
+      storeFor("test-doc").delete("threadsFolded");
+      if (oldBaseline) storeFor("test-doc").delete("seenVersions");
+      agent = newAgent();
+    }
+
+    it("a room made before comments were inline moves its threads into its text once, as the file has them", async () => {
+      const f = makeFile(FILE_ID, doc());
+      await legacyRoom(f, false);
+      const conn = await connect();
+      expect(body()).toBe(f.text);
+      expect(threadsMap().size).toBe(0);
+      expect(events("diverged")).toHaveLength(0);
+      expect(f.writes).toHaveLength(0);
+
+      type("- strands", " (room edit)");
+      await save(conn);
+      expect(f.writes).toHaveLength(1);
+      expect(f.text).toContain(legacyBlock);
+      expect(f.text).toContain("(room edit)");
+    });
+
+    it("a room seeded before baselines held the whole file takes Drive's file as its baseline once, and asks nothing", async () => {
+      const f = makeFile(FILE_ID, doc());
+      await legacyRoom(f, true);
       expect(stored("test-doc", "lastCommitMd")).not.toContain("mist:");
 
       const conn = await connect();
@@ -720,9 +722,10 @@ describe("DocumentAgent on a Drive file", () => {
       await save(conn);
       expect(events("diverged")).toHaveLength(0);
       expect(f.writes).toHaveLength(1);
-      expect(f.text).toContain("check this");
+      expect(f.text).toContain(legacyBlock);
       expect(f.text).toContain("(room edit)");
     });
   });
+
 
 });

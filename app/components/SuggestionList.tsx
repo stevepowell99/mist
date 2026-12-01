@@ -4,6 +4,7 @@ import { useDocument } from "~/lib/DocumentContext";
 import { trustedClick } from "~/lib/trusted-click";
 import { readingNote } from "~/lib/reading";
 import { listSuggestions, resolveAtCursor, resolveAll, type SuggestionItem } from "~/lib/cm-suggestion-actions";
+import type { TextThread } from "~/lib/cm-comments";
 
 /**
  * The suggested edits, listed like the comments beside them, so reviewing a
@@ -24,6 +25,9 @@ function truncate(text: string, max = 120): string {
   return text.length > max ? text.slice(0, max) + "…" : text;
 }
 
+/** The thread one of whose notes is `note`: the comment written alongside an edit. */
+const threadWithNote = (threads: TextThread[], note: string) => threads.find((t) => t.notes.some((n) => n.text === note));
+
 export default function SuggestionList() {
   const { view, markdown, mode, role, cursorOffset, threads, resolveThread, reading } = useDocument();
   const readOnly = reading !== "suggestions";
@@ -40,8 +44,8 @@ export default function SuggestionList() {
       if (change) view.dispatch({ changes: change, userEvent: "input.accept" });
 
       if (item.commentText) {
-        const thread = threads.find((t) => t.commentText === item.commentText && !t.resolved);
-        // Re-scans the live text for the markup, so it is safe after the edit above.
+        const thread = threadWithNote(threads, item.commentText);
+        // Re-reads the live text for the thread, so it is safe after the edit above.
         if (thread) resolveThread(thread.id);
       }
 
@@ -64,7 +68,7 @@ export default function SuggestionList() {
       const changes = resolveAll(text, accept);
       if (changes.length) view.dispatch({ changes, userEvent: "input.accept" });
       for (const commentText of paired) {
-        const thread = threads.find((t) => t.commentText === commentText && !t.resolved);
+        const thread = threadWithNote(threads, commentText);
         if (thread) resolveThread(thread.id);
       }
       view.focus();

@@ -76,11 +76,15 @@ Procedure above with it):
 
 ## Replies and watching for @claude
 
-- `--get` also saves the comment threads (author, replies) to `<file>.threads.json`.
-- Reply in a thread with `{ "op": "reply", "find": "<part of the thread's comment>", "text": "..." }` in `--edits`, as the editor's Reply box does.
+- Comments are text in the body, in both editors: a thread is an optional
+  `{==highlight==}` then notes written straight after one another, each starting
+  with its writer's name, `{>>Steve: tighten this<<}{>>Claude: done<<}`.
+  Resolving a thread deletes it. A `mist:` block in an older file's frontmatter
+  is the comment history an earlier gmist kept there; nothing reads it.
+- Reply in a thread with `{ "op": "reply", "find": "<part of any note in the thread>", "text": "..." }` in `--edits`, as the editor's Reply box does; the bot writes its notes as `Claude: ...`.
 - To answer mentions while the session is open, run a Monitor on
   `node scripts/gmist-bot.mjs "<doc URL>" --watch _tmp/<id>_watch.json 2>&1 | grep --line-buffered -E "MENTION|error|closed"`.
-  Each new `@claude` comment or reply prints one `MENTION` line; handle it with
+  Each new note mentioning `@claude` prints one `MENTION` line; handle it with
   `--get`, then edit, `--put` or reply. A Monitor lasts 30 minutes, so re-arm it.
 
 ## Quick note
@@ -97,6 +101,5 @@ node scripts/gmist-bot.mjs "<doc URL>" --suggest "a quick note"
   own identity on the file's Drive ACL.
 - Anchors are located in the body at apply time, one op at a time, so later ops
   see earlier ops' text. Order ops so a `find` is not destroyed by an earlier op.
-- This edits the body only. Comment threads form when a human client renders the
-  `{>>...<<}` text (gmist's `useTextThreads`), so a thread appears once Steve's
-  editor is open on the doc.
+- This edits the body only, which is all there is: comments, replies and
+  suggestions are its text, so a bot note shows in every editor at once.

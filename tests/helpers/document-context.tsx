@@ -77,17 +77,13 @@ export function createMockDocumentContext(
     commentSlideLabel: null,
     handleCommentActiveChange: vi.fn(),
     activateComment: vi.fn(),
-    handleResolveAtCursor: vi.fn(),
-    handleDeleteAtCursor: vi.fn(),
     threads: [],
     activeThreadId: null,
     setActiveThreadId: vi.fn(),
     activeCommentRange: null,
     addReply: vi.fn(),
     resolveThread: vi.fn(),
-    deleteThread: vi.fn(),
     handleEditorReady: vi.fn(),
-    handleCommentClick: vi.fn(),
     ...overrides,
   };
 }

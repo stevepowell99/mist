@@ -1,5 +1,6 @@
 import { stringify, parse } from "yaml";
 import type { ThreadData } from "~/shared/types";
+import { criticSpans } from "./critic";
 
 const FRONTMATTER_RE = /^---\n([\s\S]*?\n)---\n\n?/;
 
@@ -13,11 +14,6 @@ function parseYaml(yamlStr: string): Record<string, unknown> {
   }
 }
 
-export function parseFrontmatter(markdown: string): Record<string, unknown> {
-  const match = FRONTMATTER_RE.exec(markdown);
-  return match ? parseYaml(match[1]) : {};
-}
-
 export function stripFrontmatter(markdown: string): string {
   return markdown.replace(FRONTMATTER_RE, "");
 }
@@ -28,12 +24,47 @@ export function rawFrontmatter(markdown: string): string {
   return m ? m[1] : "";
 }
 
-/** Remove a top-level `mist:` block from raw frontmatter text, leaving the rest
- *  verbatim. mist threads are managed separately; everything else round-trips
- *  unchanged (no quote-stripping or reordering). */
-function stripMistKey(raw: string): string {
+/**
+ * A document as a file: its frontmatter exactly as written, a blank line, then
+ * the body. Comments are CriticMarkup in the body (`cm-comments.ts`), so
+ * nothing is folded in. A `mist:` block an earlier gmist wrote is ordinary
+ * frontmatter now, kept as it is. `frontmatter` stands in only when the text
+ * has none of its own: the earliest rooms kept it in a meta map.
+ */
+export function fileText(markdown: string, frontmatter = ""): string {
+  const body = stripFrontmatter(markdown);
+  const raw = rawFrontmatter(markdown) || frontmatter;
+  if (!raw.trim()) return body;
+  return `---\n${raw.endsWith("\n") ? raw : `${raw}\n`}---\n\n${body}`;
+}
+
+/** Raw frontmatter text without its top-level `mist:` block, the rest verbatim. */
+export function stripMistKey(raw: string): string {
   const cleaned = raw.replace(/^mist:[^\n]*\n(?:[ \t]+[^\n]*\n?)*/m, "");
   return cleaned.trim() === "" ? "" : cleaned;
+}
+
+/** The top-level `mist:` block of raw frontmatter text, verbatim, or "". */
+function mistBlock(raw: string): string {
+  return /^mist:[^\n]*\n(?:[ \t]+[^\n]*\n?)*/m.exec(raw)?.[0] ?? "";
+}
+
+/**
+ * `text` with its `mist:` block made `source`'s. Nothing writes that block any
+ * more, so a save that changes it comes from a tab still running the gmist that
+ * folded comment threads into it (opened before 1 December 2026), and would
+ * overwrite the comment history a file holds there. The room keeps its own.
+ */
+export function keepMistBlock(text: string, source: string): string {
+  const raw = rawFrontmatter(text);
+  const want = mistBlock(rawFrontmatter(source));
+  if (mistBlock(raw) === want) return text;
+  const head = [stripMistKey(raw), want]
+    .filter((s) => s.trim())
+    .map((s) => (s.endsWith("\n") ? s : `${s}\n`))
+    .join("");
+  const body = stripFrontmatter(text);
+  return head ? `---\n${head}---\n\n${body}` : body;
 }
 
 interface SerializedThread {
@@ -51,34 +82,37 @@ interface SerializedThread {
   }[];
 }
 
+/** Threads in the order that gmist's editor saved them: those whose comment is
+ *  in the text by where it is, then the rest by age. */
+function inSavedOrder(body: string, threads: ThreadData[]): ThreadData[] {
+  const notes = criticSpans(body)
+    .filter((s) => s.type === "comment")
+    .map((s) => ({ text: body.slice(s.contentFrom, s.contentTo), at: s.from }));
+  const used = new Set<number>();
+  const placed = [...threads]
+    .sort((a, b) => a.createdAt - b.createdAt)
+    .map((t) => {
+      const i = notes.findIndex((n, j) => !used.has(j) && n.text === t.commentText);
+      if (i >= 0) used.add(i);
+      return { t, at: i >= 0 ? notes[i].at : null };
+    });
+  placed.sort((a, b) => (a.at ?? Infinity) - (b.at ?? Infinity) || a.t.createdAt - b.t.createdAt);
+  return placed.map((p) => p.t);
+}
+
 /**
- * Serialize the document back to a markdown file. `baseFrontmatter` is the
- * document's own YAML frontmatter (theme, css, format, title...), carried
- * separately from the editor text because the editor holds body only. It is
- * re-emitted here so a commit-back or download keeps the deck/file config.
- * The comment threads are folded into a `mist:` key on top of it.
+ * The file a room made before 1 December 2026 would have saved: its text with
+ * the comment threads of its `threads` map folded into a `mist:` block, in the
+ * editor's order, so a room that has changed nothing gives back the file it
+ * last saved. Used once per such room, to move that block into the room's text
+ * (`DocumentAgent.foldLegacyThreads`).
  */
-export function serializeThreads(
-  markdown: string,
-  threads: ThreadData[],
-  baseFrontmatter = "",
-): string {
+export function foldThreads(markdown: string, unordered: ThreadData[], baseFrontmatter = ""): string {
   const body = stripFrontmatter(markdown);
-  // The editor body carries no frontmatter; the doc-level frontmatter is the
-  // reliable source. Keep it verbatim (the raw text) so a commit-back does not
-  // strip quotes or reorder keys, so the file round-trips faithfully.
   const raw = baseFrontmatter || rawFrontmatter(markdown);
-
-  if (threads.length === 0) {
-    if (!raw.trim()) return body;
-    const fmText = raw.endsWith("\n") ? raw : `${raw}\n`;
-    return `---\n${fmText}---\n\n${body}`;
-  }
-
-  // Comment threads need a `mist:` key, so this path parses and re-emits (which
-  // may reformat). It only runs when the doc actually has comments.
+  if (unordered.length === 0) return fileText(markdown, baseFrontmatter);
+  const threads = inSavedOrder(body, unordered);
   const existing = { ...parseYaml(raw) };
-
   const serialized: SerializedThread[] = threads.map((t) => {
     const entry: SerializedThread = {
       comment: t.commentText,
@@ -87,9 +121,7 @@ export function serializeThreads(
       created: new Date(t.createdAt).toISOString(),
       resolved: t.resolved,
     };
-    if (t.highlightText) {
-      entry.highlight = t.highlightText;
-    }
+    if (t.highlightText) entry.highlight = t.highlightText;
     if (t.replies.length > 0) {
       entry.replies = t.replies.map((r) => ({
         author: r.author.name,
@@ -100,71 +132,14 @@ export function serializeThreads(
     }
     return entry;
   });
-
-  // Keep the author's own frontmatter as the text they wrote, and splice the
-  // `mist:` block in beside it. Parsing the whole block and re-emitting it, which
-  // is what this did, reformatted every key on every save: quotes changed, lists
-  // were re-indented, key order moved. On a file an agent is also editing that
-  // reads as the whole header being rewritten every few seconds, and the agent
-  // then "restores" it over the human's work. Obsidian never touched a line it
-  // was not asked to touch, which is why this worked for years before gmist.
+  // The author's own frontmatter stays as written, with the `mist:` block
+  // spliced in beside it, as the earlier gmist wrote it.
   const existingMist =
-    existing.mist && typeof existing.mist === "object"
-      ? { ...(existing.mist as Record<string, unknown>) }
-      : {};
+    existing.mist && typeof existing.mist === "object" ? { ...(existing.mist as Record<string, unknown>) } : {};
   delete existingMist.threads;
   const mistYaml = stringify({ mist: { ...existingMist, threads: serialized } }, { lineWidth: 0 });
   const kept = stripMistKey(raw);
-  const nl = String.fromCharCode(10);
+  const nl = "\n";
   const keptText = kept.trim() ? (kept.endsWith(nl) ? kept : kept + nl) : "";
-  return "---" + nl + keptText + mistYaml + "---" + nl + nl + body;
-}
-
-export function deserializeThreads(markdown: string): {
-  body: string;
-  threads: ThreadData[];
-  /** The file's own frontmatter as YAML (the `mist` key removed), "" if none.
-   *  Carried into the doc so theme/css/format round-trip on commit-back. */
-  frontmatter: string;
-} {
-  const body = stripFrontmatter(markdown);
-  const fm = parseFrontmatter(markdown);
-
-  // Keep the file's own frontmatter VERBATIM (raw text, only the mist block
-  // removed) so theme/css/quotes/key-order survive the round-trip unchanged.
-  const frontmatter = stripMistKey(rawFrontmatter(markdown));
-
-  const mist = fm.mist as Record<string, unknown> | undefined;
-  if (!mist || !Array.isArray(mist.threads)) {
-    return { body, threads: [], frontmatter };
-  }
-
-  const threads: ThreadData[] = mist.threads.map(
-    (raw: SerializedThread, i: number) => ({
-      id: `imported-${i}`,
-      commentText: raw.comment ?? "",
-      highlightText: raw.highlight,
-      author: {
-        name: raw.author ?? "Unknown",
-        color: raw.color ?? "#999",
-        colorLight: raw.color ?? "#999",
-      },
-      createdAt: raw.created ? new Date(raw.created).getTime() : Date.now(),
-      resolved: raw.resolved ?? false,
-      replies: (raw.replies ?? []).map(
-        (r: { author: string; color: string; text: string; created: string }, j: number) => ({
-          id: `imported-${i}-r${j}`,
-          author: {
-            name: r.author ?? "Unknown",
-            color: r.color ?? "#999",
-            colorLight: r.color ?? "#999",
-          },
-          text: r.text ?? "",
-          createdAt: r.created ? new Date(r.created).getTime() : Date.now(),
-        }),
-      ),
-    }),
-  );
-
-  return { body, threads, frontmatter };
+  return `---${nl}${keptText}${mistYaml}---${nl}${nl}${body}`;
 }

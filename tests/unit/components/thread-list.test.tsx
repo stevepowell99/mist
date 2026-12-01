@@ -4,17 +4,7 @@ import { createElement } from "react";
 import { fireEvent } from "@testing-library/react";
 import { renderWithDocument } from "../../helpers/document-context";
 import ThreadList from "~/components/ThreadList";
-
-const makeThread = (overrides = {}) => ({
-  id: "t1",
-  commentText: "Test comment",
-  author: { name: "Alice", color: "#000", colorLight: "#ccc" },
-  createdAt: Date.now(),
-  resolved: false,
-  replies: [],
-  position: 0,
-  ...overrides,
-});
+import { textThreads } from "~/lib/cm-comments";
 
 describe("ThreadList", () => {
   it("shows thread count and 'No comments yet' when empty", () => {
@@ -23,39 +13,19 @@ describe("ThreadList", () => {
     expect(getByText("No comments yet")).toBeTruthy();
   });
 
-  it("renders ThreadPanel for each open thread with separator borders", () => {
-    const threads = [
-      makeThread({ id: "t1", commentText: "First" }),
-      makeThread({ id: "t2", commentText: "Second" }),
-    ];
+  it("renders a ThreadPanel for each thread in the text, with separator borders", () => {
+    const threads = textThreads("{>>First<<} and {>>Second<<}{>>a reply<<}");
     const { getByText, container } = renderWithDocument(createElement(ThreadList), {
       context: { threads },
     });
     expect(getByText("Comments (2)")).toBeTruthy();
     expect(getByText("First")).toBeTruthy();
     expect(getByText("Second")).toBeTruthy();
+    expect(getByText("a reply")).toBeTruthy();
 
     // Each thread wrapper has border-b separator
     const separators = container.querySelectorAll(".border-b.border-border");
     expect(separators.length).toBe(2);
-  });
-
-  it("'Show resolved' toggle reveals resolved threads", () => {
-    const threads = [
-      makeThread({ id: "t1", commentText: "Open thread" }),
-      makeThread({ id: "t2", commentText: "Resolved thread", resolved: true }),
-    ];
-    const { getByText, queryByText } = renderWithDocument(
-      createElement(ThreadList),
-      { context: { threads } },
-    );
-
-    expect(getByText("Comments (1)")).toBeTruthy();
-    expect(queryByText("Resolved thread")).toBeFalsy();
-    expect(getByText("Show resolved (1)")).toBeTruthy();
-
-    fireEvent.click(getByText("Show resolved (1)"));
-    expect(queryByText("Resolved thread")).toBeTruthy();
   });
 
   it("new comment button calls openCommentInput", () => {

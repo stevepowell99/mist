@@ -1,18 +1,13 @@
 import { describe, it, expect } from "vitest";
 import {
-  scanTextComments,
+  textThreads,
+  threadAt,
+  threadRange,
+  commentNote,
+  replyChange,
+  resolveChange,
   insertCommentChange,
-  removeCommentChange,
-  activeRangeFor,
-  deleteCommentAt,
 } from "~/lib/cm-comments";
-import { matchThreadsToComments } from "~/lib/comment-threads";
-import type { ThreadData } from "~/shared/types";
-
-const author = { name: "A", color: "#000", colorLight: "#000" };
-function thread(commentText: string, highlightText?: string): ThreadData {
-  return { id: commentText, commentText, highlightText, author, createdAt: 1, resolved: false, replies: [] };
-}
 
 function applyChanges(text: string, changes: { from: number; to: number; insert: string }[]): string {
   // apply on original offsets, right-to-left so earlier offsets stay valid
@@ -23,20 +18,93 @@ function applyChanges(text: string, changes: { from: number; to: number; insert:
   return out;
 }
 
-describe("scanTextComments", () => {
-  it("finds a point comment", () => {
-    const c = scanTextComments("hello {>>a note<<} world");
-    expect(c).toHaveLength(1);
-    expect(c[0].commentText).toBe("a note");
-    expect(c[0].highlightText).toBeUndefined();
+describe("textThreads", () => {
+  it("reads a point comment as a thread of one note", () => {
+    const [t, ...rest] = textThreads("hello {>>Ann: a note<<} world");
+    expect(rest).toHaveLength(0);
+    expect(t.highlight).toBeNull();
+    expect(t.notes.map((n) => n.text)).toEqual(["Ann: a note"]);
   });
 
-  it("pairs a comment with its preceding highlight", () => {
+  it("pairs the first note with the highlight straight before it", () => {
     const text = "see {==this bit==}{>>fix it<<} now";
-    const c = scanTextComments(text);
-    expect(c[0].commentText).toBe("fix it");
-    expect(c[0].highlightText).toBe("this bit");
-    expect(text.slice(c[0].position, c[0].endPosition)).toBe("{>>fix it<<}");
+    const [t] = textThreads(text);
+    expect(t.highlight?.text).toBe("this bit");
+    expect(text.slice(t.from, t.to)).toBe("{==this bit==}{>>fix it<<}");
+  });
+
+  it("reads notes written straight after one another as replies", () => {
+    const text = "x {==cat==}{>>Ann: which?<<}{>>Bob: the grey one<<} y {>>Cy: apart<<}";
+    const threads = textThreads(text);
+    expect(threads).toHaveLength(2);
+    expect(threads[0].notes.map((n) => n.text)).toEqual(["Ann: which?", "Bob: the grey one"]);
+    expect(threads[1].notes.map((n) => n.text)).toEqual(["Cy: apart"]);
+  });
+
+  it("gives a thread the same id after a reply and after edits elsewhere", () => {
+    const before = "x {==cat==}{>>Ann: q<<} y";
+    const [a] = textThreads(before);
+    const replied = applyChanges(before, replyChange(a, "Bob: a").changes);
+    const [b] = textThreads("PREFIX " + replied);
+    expect(b.id).toBe(a.id);
+    expect(b.from).toBe(a.from + "PREFIX ".length);
+  });
+
+  it("tells apart two threads that say the same", () => {
+    const [a, b] = textThreads("{>>same<<} and {>>same<<}");
+    expect(a.id).not.toBe(b.id);
+  });
+});
+
+describe("threadAt and threadRange", () => {
+  const text = "the {==cat==}{>>q<<}{>>r<<} sat";
+  const [t] = textThreads(text);
+
+  it("finds the thread from its highlight or any of its notes", () => {
+    expect(threadAt([t], text.indexOf("cat"))?.id).toBe(t.id);
+    expect(threadAt([t], text.indexOf("r<<"))?.id).toBe(t.id);
+    expect(threadAt([t], text.indexOf("sat"))).toBeNull();
+  });
+
+  it("tints the highlighted words, or the note for a point comment", () => {
+    const r = threadRange(t);
+    expect(text.slice(r.from, r.to)).toBe("cat");
+    const point = "a {>>note<<} b";
+    const p = threadRange(textThreads(point)[0]);
+    expect(point.slice(p.from, p.to)).toBe("{>>note<<}");
+  });
+});
+
+describe("commentNote", () => {
+  it("puts the writer's name first and the words on one line", () => {
+    expect(commentNote("Ann", "two\nlines")).toBe("Ann: two lines");
+  });
+
+  it("writes the words alone when there is no name", () => {
+    expect(commentNote("", "  just this ")).toBe("just this");
+  });
+
+  it("breaks up a closing marker inside the words, so the note does not end early", () => {
+    const text = `{>>${commentNote("Ann", "a <<} b")}<<}`;
+    expect(textThreads(text)[0].notes[0].text).toBe("Ann: a << } b");
+  });
+});
+
+describe("replyChange and resolveChange", () => {
+  it("adds a reply straight after the last note", () => {
+    const text = "a {>>Ann: q<<}{>>Bob: r<<} b";
+    const [t] = textThreads(text);
+    expect(applyChanges(text, replyChange(t, "Cy: s").changes)).toBe("a {>>Ann: q<<}{>>Bob: r<<}{>>Cy: s<<} b");
+  });
+
+  it("deletes a point thread, replies and all", () => {
+    const text = "a{>>q<<}{>>r<<}b";
+    expect(applyChanges(text, resolveChange(textThreads(text)[0]))).toBe("ab");
+  });
+
+  it("unwraps the highlight, keeping the words", () => {
+    const text = "the {==cat==}{>>q<<}{>>r<<} sat";
+    expect(applyChanges(text, resolveChange(textThreads(text)[0]))).toBe("the cat sat");
   });
 });
 
@@ -61,79 +129,14 @@ describe("insertCommentChange", () => {
     expect(applyChanges(text, r2.changes)).toBe("one {--two--} three{>>n<<}");
   });
 
-  it("moves a point comment out of a span, and past a highlight's own comment", () => {
+  it("moves a point comment out of a span, and keeps it apart from a thread it lands after", () => {
     const inAddition = "a{++bcd++}e";
     expect(applyChanges(inAddition, insertCommentChange(inAddition, 5, 5, "n").changes)).toBe("a{++bcd++}{>>n<<}e");
     const pair = "the {==cat==}{>>q<<} sat";
-    // cursor inside the highlight
-    expect(applyChanges(pair, insertCommentChange(pair, 8, 8, "n").changes)).toBe("the {==cat==}{>>q<<}{>>n<<} sat");
-  });
-});
-
-describe("removeCommentChange", () => {
-  it("removes a point comment", () => {
-    const text = "a{>>note<<}b";
-    expect(applyChanges(text, removeCommentChange(text, "note"))).toBe("ab");
-  });
-
-  it("removes the comment and unwraps the highlight, keeping the text", () => {
-    const text = "the {==cat==}{>>q<<} sat";
-    expect(applyChanges(text, removeCommentChange(text, "q", "cat"))).toBe("the cat sat");
-  });
-
-  it("returns no change when the comment is gone", () => {
-    expect(removeCommentChange("plain text", "missing")).toEqual([]);
-  });
-});
-
-describe("activeRangeFor", () => {
-  it("targets the highlighted text when present", () => {
-    const text = "the {==cat==}{>>q<<} sat";
-    const r = activeRangeFor(text, "q", "cat")!;
-    expect(text.slice(r.from, r.to)).toBe("cat");
-  });
-
-  it("targets the comment span for a point comment", () => {
-    const text = "a {>>note<<} b";
-    const r = activeRangeFor(text, "note")!;
-    expect(text.slice(r.from, r.to)).toBe("{>>note<<}");
-  });
-});
-
-describe("comment survives concurrent edits (no anchor needed)", () => {
-  it("re-scans to the new position after an upstream insert", () => {
-    const before = "x {==cat==}{>>q<<} y";
-    const t = [thread("q", "cat")];
-    const m1 = matchThreadsToComments(t, scanTextComments(before));
-    const pos1 = m1[0].position!;
-
-    // a collaborator inserts text before the comment; the literal markup moves
-    const after = "PREFIX " + before;
-    const m2 = matchThreadsToComments(t, scanTextComments(after));
-    expect(m2[0].position).toBe(pos1 + "PREFIX ".length);
-    expect(after.slice(m2[0].position!, m2[0].endPosition!)).toBe("{>>q<<}");
-  });
-});
-
-describe("deleteCommentAt", () => {
-  it("deletes a point comment from a position inside it", () => {
-    const text = "Before {>>note<<} after";
-    expect(applyChanges(text, deleteCommentAt(text, 10))).toBe("Before  after");
-  });
-
-  it("unwraps the highlight it annotates, from a position on either part", () => {
-    const text = "Keep {==these words==}{>>why<<} here";
-    const done = "Keep these words here";
-    expect(applyChanges(text, deleteCommentAt(text, 8))).toBe(done);
-    expect(applyChanges(text, deleteCommentAt(text, 26))).toBe(done);
-  });
-
-  it("allows a blank gap between the highlight and the comment", () => {
-    const text = "{==words==} {>>why<<}";
-    expect(applyChanges(text, deleteCommentAt(text, 15))).toBe("words");
-  });
-
-  it("returns nothing off a comment", () => {
-    expect(deleteCommentAt("plain {++added++} text", 9)).toEqual([]);
+    // cursor inside the highlight: the new comment goes after the thread, as a
+    // thread of its own rather than a reply to it
+    const out = applyChanges(pair, insertCommentChange(pair, 8, 8, "n").changes);
+    expect(out).toBe("the {==cat==}{>>q<<} {>>n<<} sat");
+    expect(textThreads(out)).toHaveLength(2);
   });
 });

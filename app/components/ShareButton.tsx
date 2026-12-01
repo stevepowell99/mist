@@ -1,6 +1,6 @@
 import { useState, useCallback } from "react";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
-import { serializeThreads } from "~/lib/thread-serialization";
+import { fileText } from "~/lib/thread-serialization";
 import { useDocument } from "~/lib/DocumentContext";
 import { isSlideDeck } from "~/components/SlidesView";
 import { docTitle } from "~/lib/slides-build";
@@ -49,7 +49,7 @@ export function docPdfLink(docId: string, key: string | null): string {
 }
 
 export default function ShareButton() {
-  const { docId, markdown, threads, frontmatter, role, docKey, suggestKey, drive } = useDocument();
+  const { docId, markdown, frontmatter, role, docKey, suggestKey, drive } = useDocument();
   const [copied, setCopied] = useState<"edit" | "suggest" | null>(null);
   const [copiedView, setCopiedView] = useState(false);
   const [combineFragments, setCombineFragments] = useState(true);
@@ -78,7 +78,7 @@ export default function ShareButton() {
   }, [role, suggestKey, docKey, docId]);
 
   const handleDownload = useCallback(() => {
-    const content = serializeThreads(markdown, threads, frontmatter);
+    const content = fileText(markdown, frontmatter);
     const blob = new Blob([content], { type: "text/markdown" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
@@ -87,7 +87,7 @@ export default function ShareButton() {
     a.download = `${docTitle(drive, markdown).replace(/[\\/:*?"<>|]+/g, "-").trim() || docId}.md`;
     a.click();
     URL.revokeObjectURL(url);
-  }, [docId, drive, markdown, threads, frontmatter]);
+  }, [docId, drive, markdown, frontmatter]);
 
   return (
     <DropdownMenu.Root>

@@ -11,21 +11,18 @@
  *    (`lastCommitMd`), so the version both sides last agreed on;
  *  - `drive`: what Drive holds now.
  *
- * Every comparison is on content (`fileKey`), never on a revision id, a
- * timestamp or the bytes: Drive for Desktop re-uploads unchanged bytes under
- * a new revision id, and the editor rewrites the `mist:` block's YAML on every
- * save of a document with comments. Content is the whole file: the body, the
- * file's own frontmatter, and the comment threads, since a reply or a
- * resolve made outside the room changes only the `mist:` block.
+ * Every comparison is on content (`fileKey`), never on a revision id or a
+ * timestamp: Drive for Desktop re-uploads unchanged bytes under a new revision
+ * id. Content is the whole file, the body and the frontmatter as written;
+ * comments are text in the body (`cm-comments.ts`).
  *
  * The rules are local mode's (`useFileSync`, `outside-change.ts`), carried
  * over: follow the file when following loses nothing, never resolve a
  * divergence, and do not take a revert or a wipe silently.
  */
-import { deserializeThreads, stripFrontmatter } from "./thread-serialization";
+import { rawFrontmatter, stripFrontmatter, stripMistKey } from "./thread-serialization";
 import { shouldOfferRatherThanTake } from "./outside-change";
 import { quickHash } from "~/shared/hash";
-import type { ThreadData } from "~/shared/types";
 
 /** Why the room is holding its writes and asking which version to keep. */
 export type DivergeReason =
@@ -36,34 +33,16 @@ export type DivergeReason =
   /** Drive's version is materially shorter than the room's. */
   | "shrank";
 
-/** A comment thread as people wrote and decided it: the comment, its
- *  highlight, who wrote it, whether it is resolved, and the replies. Ids and
- *  timestamps are left out: reading a file gives its threads new ids, and a
- *  thread written without a time is given the time it is read. */
-export function threadKey(t: ThreadData): string {
-  return JSON.stringify([
-    t.commentText,
-    t.highlightText ?? null,
-    t.author.name,
-    t.author.color,
-    t.resolved,
-    t.replies.map((r) => [r.author.name, r.author.color, r.text]),
-  ]);
-}
-
-/** The content of a file in one comparable form: the body, the file's own
- *  frontmatter as written (the `mist:` block taken out), and its threads by
- *  `threadKey`, sorted, since a file lists them in document order. */
+/** The content of a file in one comparable form: the body, and the
+ *  frontmatter as written, its trailing blank lines aside. */
 export function fileKey(text: string): string {
-  const { body, threads, frontmatter } = deserializeThreads(text);
-  return JSON.stringify([body, frontmatter.trimEnd(), threads.map(threadKey).sort()]);
+  return JSON.stringify([stripFrontmatter(text), rawFrontmatter(text).trimEnd()]);
 }
 
-/** `fileKey` without the threads: all that a baseline recorded before
- *  baselines held the whole file (its `mist:` block was left out) can vouch for. */
+/** `fileKey` without the `mist:` block: all that a baseline recorded before
+ *  baselines held the whole file (that block was left out) can vouch for. */
 export function keyWithoutThreads(text: string): string {
-  const { body, frontmatter } = deserializeThreads(text);
-  return JSON.stringify([body, frontmatter.trimEnd()]);
+  return JSON.stringify([stripFrontmatter(text), stripMistKey(rawFrontmatter(text)).trimEnd()]);
 }
 
 /** A version's identity, for the set of versions a room has saved or adopted.

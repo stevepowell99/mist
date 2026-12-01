@@ -6,7 +6,7 @@ const B = "# Notes\n\nfirst\nroom edit\n";
 const C = "# Notes\n\nfirst\noutside edit\n";
 const none = new Set<string>();
 
-/** A file with one comment thread, as `serializeThreads` writes it. */
+/** A file with a `mist:` block, as gmist wrote comment threads until 1 December 2026. */
 const thread = (opts: { theme?: string; reply?: string; resolved?: boolean; created?: string } = {}) =>
   "---\n" +
   `theme: ${opts.theme ?? "a"}\n` +
@@ -25,14 +25,9 @@ describe("upstreamAction: what a room does about Drive's text", () => {
     expect(upstreamAction({ room: B, base: A, drive: A, seen: none })).toEqual({ kind: "current" });
   });
 
-  it("a mist block written differently but saying the same is still current", () => {
+  it("frontmatter compares as written: a mist block rewritten outside is an outside edit", () => {
     const rewritten = thread().replace('color: "#f00"', "color: '#f00'");
-    expect(upstreamAction({ room: thread(), base: thread(), drive: rewritten, seen: none })).toEqual({ kind: "current" });
-  });
-
-  it("an empty threads list is the same as none", () => {
-    const fm = "---\nmist:\n  threads: []\n---\n\n";
-    expect(upstreamAction({ room: A, base: A, drive: fm + A, seen: none })).toEqual({ kind: "current" });
+    expect(upstreamAction({ room: thread(), base: thread(), drive: rewritten, seen: none })).toEqual({ kind: "adopt" });
   });
 
   it("Drive changed to exactly the room's content: re-anchor", () => {
@@ -133,17 +128,13 @@ describe("fileKey: one identity for the content of a file", () => {
     expect(fileKey(thread())).not.toBe(fileKey(thread({ resolved: true })));
   });
 
-  it("leaves out what changes each time a file is read or saved: timestamps and thread order", () => {
-    expect(fileKey(thread({ created: "2026-12-01T09:00:00.000Z" }))).toBe(fileKey(thread()));
-    const two = (first: string, second: string) =>
-      `---\nmist:\n  threads:\n    - comment: ${first}\n      author: S\n      color: "#f00"\n      resolved: false\n    - comment: ${second}\n      author: S\n      color: "#f00"\n      resolved: false\n---\n\n` +
-      A;
-    expect(fileKey(two("x", "y"))).toBe(fileKey(two("y", "x")));
+  it("covers an inline comment, which is the body's own text", () => {
+    expect(fileKey(A + "{>>Ann: q<<}")).not.toBe(fileKey(A + "{>>Ann: q<<}{>>Bob: r<<}"));
   });
 
-  it("a thread written without a timestamp keys the same each time it is read", () => {
-    const bare = "---\nmist:\n  threads:\n    - comment: hand-written\n      author: S\n---\n\n" + A;
-    expect(fileKey(bare)).toBe(fileKey(bare));
+  it("leaves out only the blank line after the frontmatter, which the room always writes", () => {
+    expect(fileKey("---\ntitle: T\n---\n" + A)).toBe(fileKey("---\ntitle: T\n---\n\n" + A));
+    expect(fileKey(thread({ created: "2026-12-01T09:00:00.000Z" }))).not.toBe(fileKey(thread()));
   });
 
   it("contentKey carries the length, so two versions must also be the same size to collide", () => {

@@ -1,43 +1,36 @@
 import { useState, useCallback, useRef, useEffect } from "react";
-import type { ThreadData } from "~/shared/types";
-
-function timeAgo(ts: number): string {
-  const seconds = Math.floor((Date.now() - ts) / 1000);
-  if (seconds < 60) return "just now";
-  const minutes = Math.floor(seconds / 60);
-  if (minutes < 60) return `${minutes}m ago`;
-  const hours = Math.floor(minutes / 60);
-  if (hours < 24) return `${hours}h ago`;
-  const days = Math.floor(hours / 24);
-  return `${days}d ago`;
-}
+import type { TextThread } from "~/lib/cm-comments";
 
 function truncate(text: string, max: number): string {
   return text.length > max ? text.slice(0, max) + "\u2026" : text;
 }
 
 interface ThreadPanelProps {
-  thread: ThreadData & { position?: number };
+  thread: TextThread;
   active: boolean;
   onSelect: (id: string | null) => void;
   onReply: (threadId: string, text: string) => void;
+  /** Deletes the thread from the text. */
   onResolve: (threadId: string) => void;
-  onDelete: (threadId: string) => void;
   /** Increments when the editor toolbar asks to reply here; opens the input. */
   openReplyNonce?: number;
-  /** Final or Original: the thread reads, with no reply, resolve or delete. */
+  /** Final or Original: the thread reads, with no reply or resolve. */
   readOnly?: boolean;
+  /** Resolving deletes text, so it needs the edit link, as the toolbar's does. */
+  canResolve?: boolean;
 }
 
+/** One comment thread, read from the text: the words it is about, then its
+ *  notes as written, each starting with its writer's name. */
 export default function ThreadPanel({
   thread,
   active,
   onSelect,
   onReply,
   onResolve,
-  onDelete,
   openReplyNonce,
   readOnly = false,
+  canResolve = true,
 }: ThreadPanelProps) {
   const [replyText, setReplyText] = useState("");
   const [showReplyInput, setShowReplyInput] = useState(false);
@@ -90,39 +83,24 @@ export default function ThreadPanel({
       ref={panelRef}
       // The comments pane follows the document's scroll (docs.$id), which needs
       // each card's position in the source.
-      data-pos={thread.position}
+      data-pos={thread.from}
       className={`cursor-pointer p-3 ${active ? "bg-canary/15" : ""}`}
       onClick={() => onSelect(active ? null : thread.id)}
     >
-      {/* Author + timestamp */}
-      <div className="flex items-center gap-1.5">
-        <span className="text-base font-medium">{thread.author.name}</span>
-        <span className="text-sm text-muted">{timeAgo(thread.createdAt)}</span>
-      </div>
-
-      {/* Highlight context */}
-      {thread.highlightText && (
-        <div className="cm-highlight mt-1 truncate px-1 text-base">
-          {truncate(thread.highlightText, 80)}
+      {thread.highlight && (
+        <div className="cm-highlight truncate px-1 text-base">
+          {truncate(thread.highlight.text, 80)}
         </div>
       )}
 
-      {/* Comment text */}
-      <p className="mt-1 text-base">{thread.commentText}</p>
+      <p className={`${thread.highlight ? "mt-1 " : ""}break-words text-base`}>{thread.notes[0].text}</p>
 
-      {/* Replies */}
-      {thread.replies.length > 0 && (
+      {thread.notes.length > 1 && (
         <div className="mt-2 space-y-2 border-l border-border pl-3">
-          {thread.replies.map((reply) => (
-            <div key={reply.id}>
-              <div className="flex items-center gap-1.5">
-                <span className="text-base font-medium">{reply.author.name}</span>
-                <span className="text-sm text-muted">
-                  {timeAgo(reply.createdAt)}
-                </span>
-              </div>
-              <p className="mt-0.5 text-base">{reply.text}</p>
-            </div>
+          {thread.notes.slice(1).map((n) => (
+            <p key={n.from} className="break-words text-base">
+              {n.text}
+            </p>
           ))}
         </div>
       )}
@@ -150,18 +128,13 @@ export default function ThreadPanel({
         >
           Reply
         </button>
-        <button
+        {canResolve && <button
           onClick={() => onResolve(thread.id)}
+          title="Delete the comment and its replies from the text"
           className="flex-1 cursor-pointer border-l border-border px-2.5 py-1.5 text-sm uppercase tracking-wider text-green-600 transition-colors hover:bg-border"
         >
-          {thread.resolved ? "Reopen" : "Resolve"}
-        </button>
-        <button
-          onClick={() => onDelete(thread.id)}
-          className="flex-1 cursor-pointer border-l border-border px-2.5 py-1.5 text-sm uppercase tracking-wider text-red-500 transition-colors hover:bg-border"
-        >
-          Delete
-        </button>
+          Resolve
+        </button>}
       </div>}
     </div>
   );

@@ -9,8 +9,8 @@ const inComment = doc.indexOf("note") + 1;
 const inProse = 3;
 
 /** How many toolbars show after moving the cursor to `pos`, by click or not. */
-function barsAfter(pos: number, userEvent: string, opts?: { threads?: boolean }, canEdit = true): number {
-  const start = EditorState.create({ doc, extensions: selectionToolbar(() => canEdit, opts) });
+function barsAfter(pos: number, userEvent: string, canEdit = true): number {
+  const start = EditorState.create({ doc, extensions: selectionToolbar(() => canEdit) });
   const state = start.update({ selection: { anchor: pos }, userEvent }).state;
   return state.facet(showTooltip).filter(Boolean).length;
 }
@@ -19,7 +19,6 @@ describe("selection toolbar on a bare cursor", () => {
   it("shows when a click lands on a suggestion or a comment", () => {
     expect(barsAfter(inSuggestion, "select.pointer")).toBe(1);
     expect(barsAfter(inComment, "select.pointer")).toBe(1);
-    expect(barsAfter(inComment, "select.pointer", { threads: false })).toBe(1);
   });
 
   it("does not show on a click in plain prose", () => {
@@ -31,10 +30,8 @@ describe("selection toolbar on a bare cursor", () => {
     expect(barsAfter(inComment, "select")).toBe(0);
   });
 
-  it("offers nothing a read-only user could use on a text-only comment or a suggestion", () => {
-    expect(barsAfter(inComment, "select.pointer", { threads: false }, false)).toBe(0);
-    expect(barsAfter(inSuggestion, "select.pointer", undefined, false)).toBe(0);
-    // A thread can still be replied to.
-    expect(barsAfter(inComment, "select.pointer", undefined, false)).toBe(1);
+  it("offers a suggest-only user Reply on a comment, and nothing on a suggestion", () => {
+    expect(barsAfter(inSuggestion, "select.pointer", false)).toBe(0);
+    expect(barsAfter(inComment, "select.pointer", false)).toBe(1);
   });
 });
