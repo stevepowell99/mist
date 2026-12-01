@@ -29,11 +29,12 @@ export const links: Route.LinksFunction = () => [
   },
 ];
 
-const themeScript = `(function(){var t=localStorage.getItem('mist-theme')||'auto';document.documentElement.setAttribute('data-theme',t)})()`;
+// The stored theme, else light (`DEFAULT_THEME` in useTheme.ts), before the page paints.
+const themeScript = `(function(){var t='light';try{t=localStorage.getItem('mist-theme')||t}catch(e){}document.documentElement.setAttribute('data-theme',t)})()`;
 
 export function Layout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" data-theme="auto">
+    <html lang="en" data-theme="light">
       <head>
         <meta charSet="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1" />

@@ -172,11 +172,14 @@ export default function PlainEditor({
    *  Ctrl/Cmd+Alt+1..4 chords cannot persist differently. */
   /** The view a click in Live opened, while it stays open (`BackToLive`). */
   const [liveReturn, setLiveReturn] = useState<View | null>(null);
-  const setLayoutPersist = useCallback((v: View) => {
-    remember(VIEW_KEY, v);
-    setLayout(v);
-    setLiveReturn(null);
-  }, []);
+  const setLayoutPersist = useCallback(
+    (v: View) => {
+      remember(`${VIEW_KEY}:${fileId}`, v);
+      setLayout(v);
+      setLiveReturn(null);
+    },
+    [fileId],
+  );
   /** The same value, readable at the moment the editor is built. The editor is
    *  created after a fetch, so the remembered view has long since been restored
    *  by then, but the creation effect cannot see the state it landed in. */
@@ -378,11 +381,16 @@ export default function PlainEditor({
   // Restore the remembered view and panel once, on the client. The server has
   // no localStorage, so this is a deliberate post-mount correction rather than
   // state that could have been initialised.
+  // The view is the file's own (Steve, 1 December 2026): Live until this file is
+  // left in another, never the view some other file was left in.
   useEffect(() => {
-    const view = remembered(VIEW_KEY, ["live", "editor", "split", "preview"] as const, "live");
+    const view = remembered(`${VIEW_KEY}:${fileId}`, ["live", "editor", "split", "preview"] as const, "live");
     layoutRef.current = view;
     // eslint-disable-next-line react-hooks/set-state-in-effect -- the server has no localStorage, so it rendered the default; this is a correction after mount, not state that could have been initialised.
     setLayout(view);
+  }, [fileId]);
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- as above: a correction after mount.
     setReviewOpen(remembered(REVIEW_KEY, ["yes", "no"] as const, "no") === "yes");
     setHelperOpen(remembered(HELPER_KEY, ["yes", "no"] as const, "no") === "yes");
     setSplitPct(rememberedNumber(SPLIT_KEY, SPLIT_MIN, SPLIT_MAX, 50));
@@ -394,10 +402,11 @@ export default function PlainEditor({
   const openSource = useCallback(
     (pos: number) => {
       pendingSource.current = pos;
-      setLayoutPersist("split");
+      // A visit from Live, not a layout to remember: the file still opens in Live.
+      setLayout("split");
       setLiveReturn("split");
     },
-    [setLayoutPersist],
+    [],
   );
   const liveLayerHere = useCallback(
     () => liveLayer(resolveSrc, openSource, () => modeRef.current),

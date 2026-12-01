@@ -2,10 +2,11 @@
  * Per-file UI settings (the layout you left a file in), persisted in
  * localStorage. Keyed by a STABLE file identity (the Drive file id, or the doc
  * id) so the settings stick to the file across re-imports, which mint a new mist
- * doc id each time. A `_default` entry holds the most-recently-used
- * values, so a file with no saved settings (a new one) inherits your last
- * layout. Theme and the autosave safety toggle are deliberately NOT here; they
- * stay global.
+ * doc id each time. A `_default` entry holds the most-recently-used panel
+ * toggles, which a file with no saved settings (a new one) inherits; its view
+ * it does not, so a file opens in Live until it is left in another (Steve,
+ * 1 December 2026). Theme and the autosave safety toggle are deliberately NOT
+ * here; they stay global.
  */
 import type { DocMode, DriveMeta } from "~/shared/types";
 import type { CriticView } from "~/lib/critic";
@@ -32,9 +33,10 @@ export interface DocSettings {
 
 const KEY = "mistDocSettings";
 const DEFAULT_ENTRY = "_default";
-/** Settings a new file does not inherit: a file opens at Edit, with its
- *  suggestions marked up, whatever the last file was left in. */
-const FILE_ONLY: (keyof DocSettings)[] = ["mode", "criticView"];
+/** Settings a new file does not inherit: a file opens in Live, at Edit (or the
+ *  link's Suggest), with its suggestions marked up, whatever the last file was
+ *  left in. The view is the three layout values together. */
+const FILE_ONLY: (keyof DocSettings)[] = ["mode", "criticView", "livePreview", "showPreview", "editorPct"];
 
 /** A stable key for a file across re-imports: Drive file id, or the doc id for
  *  an unbacked doc. */
@@ -54,10 +56,13 @@ function readAll(): Record<string, DocSettings> {
 }
 
 /** The settings for a file: its own saved set layered over the most-recent
- *  default, so a new file inherits the last-used layout. */
+ *  default, without the FILE_ONLY ones (a default saved before they were
+ *  FILE_ONLY may still hold them). */
 export function loadDocSettings(fileKey: string): DocSettings {
   const all = readAll();
-  return { ...(all[DEFAULT_ENTRY] ?? {}), ...(all[fileKey] ?? {}) };
+  const inherited = { ...(all[DEFAULT_ENTRY] ?? {}) };
+  for (const k of FILE_ONLY) delete inherited[k];
+  return { ...inherited, ...(all[fileKey] ?? {}) };
 }
 
 /** Merge a change into the file's settings AND the most-recent default (all but

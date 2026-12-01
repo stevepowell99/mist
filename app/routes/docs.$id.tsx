@@ -415,9 +415,10 @@ function DocumentLayout({ id, local, initialLive }: { id: string; local: boolean
     // file's saved layout. The cursor/clean/comments toggles are never in the URL.
     const hasUrlView = typeof window !== "undefined" && new URL(window.location.href).searchParams.has("view");
     if (!hasUrlView) {
-      if (typeof s.showPreview === "boolean") setPreview(s.showPreview);
-      if (typeof s.editorPct === "number") setEditorPct(s.editorPct);
-      // Live is the default View for a file with nothing saved.
+      // Live is the default View for a file with nothing saved; the view is
+      // never inherited from another file (`FILE_ONLY` in doc-settings.ts).
+      setPreview(typeof s.showPreview === "boolean" ? s.showPreview : false);
+      setEditorPct(typeof s.editorPct === "number" ? s.editorPct : 100);
       setLivePreview(typeof s.livePreview === "boolean" ? s.livePreview : true);
     }
     if (typeof s.followCursor === "boolean") setFollowCursor(s.followCursor);
@@ -433,11 +434,13 @@ function DocumentLayout({ id, local, initialLive }: { id: string; local: boolean
     // Debounced so a divider drag (editorPct changes per frame) writes once, on
     // settle. previewToggled, not showPreview, so a hover-peek is not persisted.
     const t = setTimeout(() => {
-      // A suggest link's mode is the link's, not a choice to remember.
-      saveDocSettings(fileKey, { editorPct, showPreview: previewToggled, livePreview, followCursor, followSlide, criticView, asideCollapsed, ...(role === "edit" ? { mode } : {}) });
+      // A suggest link's mode is the link's, not a choice to remember. A view a
+      // click in Live opened (`liveReturn`) is a visit, so the file keeps Live.
+      const layout = liveReturn ? {} : { editorPct, showPreview: previewToggled, livePreview };
+      saveDocSettings(fileKey, { ...layout, followCursor, followSlide, criticView, asideCollapsed, ...(role === "edit" ? { mode } : {}) });
     }, 200);
     return () => clearTimeout(t);
-  }, [fileKey, editorPct, previewToggled, livePreview, followCursor, followSlide, criticView, asideCollapsed, mode, role]);
+  }, [fileKey, editorPct, previewToggled, livePreview, liveReturn, followCursor, followSlide, criticView, asideCollapsed, mode, role]);
 
   // A comment (suggest) link to a deck that names no view opens on the deck:
   // Preview, with the comments panel and Comment on slide, whatever layout this
