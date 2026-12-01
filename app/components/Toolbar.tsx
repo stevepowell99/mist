@@ -1,4 +1,5 @@
 import type React from "react";
+import type { ModeChoice } from "~/lib/reading";
 
 /**
  * The navbar's shared vocabulary: the glyphs and the segmented toggle that the
@@ -164,40 +165,55 @@ export function ToolbarButton({
   );
 }
 
-/**
- * Editing or Suggesting, as one labelled button rather than a two-part toggle:
- * the word says which mode you are in, the colour says it again, and a click
- * switches. `locked` is a suggest-link holder, who can only suggest.
- */
-export function ModeToggle({
-  mode,
-  onToggle,
-  locked,
-}: {
-  mode: "edit" | "suggest";
-  onToggle: () => void;
+/** How the row is driven: the pressed button, what a press does, whether this
+ *  person can only suggest, and whether the text holds a suggestion to read past. */
+export interface ModeControl {
+  choice: ModeChoice;
+  onChoose: (c: ModeChoice) => void;
+  /** A suggest-link holder, who sees no Edit button. */
   locked?: boolean;
-}) {
-  const editing = mode === "edit";
+  /** Final and Original show only while the text holds a suggestion. */
+  suggests: boolean;
+}
+
+/**
+ * Edit, Suggest, Final and Original as one row: how you are working on the text,
+ * for you alone. Final and Original read it with every suggestion accepted or
+ * rejected, read-only; the mode you were in comes back when you leave them.
+ */
+export function ModeRow({ choice, onChoose, locked, suggests }: ModeControl) {
+  const buttons: { c: ModeChoice; label: string; title: string; activeClass: string; Icon?: () => React.ReactElement }[] = [
+    ...(locked
+      ? []
+      : [{ c: "edit" as const, label: "Edit", Icon: IconEditing, activeClass: "bg-coral text-paper", title: "Edit: your changes go straight into the text (Ctrl/Cmd+Alt+S switches)" }]),
+    {
+      c: "suggest",
+      label: "Suggest",
+      Icon: IconSuggesting,
+      activeClass: "bg-amber-500 text-paper",
+      title: locked
+        ? "Suggest: this link can only suggest changes"
+        : "Suggest: your changes become suggestions to accept or reject (Ctrl/Cmd+Alt+S switches)",
+    },
+    ...(suggests
+      ? [
+          { c: "final" as const, label: "Final", activeClass: "bg-ink text-paper", title: "Final: read the text with every suggestion accepted (read-only)" },
+          { c: "original" as const, label: "Original", activeClass: "bg-ink text-paper", title: "Original: read the text with every suggestion rejected (read-only)" },
+        ]
+      : []),
+  ];
   return (
-    <button
-      type="button"
-      onClick={locked ? undefined : onToggle}
-      disabled={locked}
-      aria-pressed={!editing}
-      title={
-        locked
-          ? "Suggesting: this link can only suggest changes"
-          : editing
-            ? "Editing: your edits are applied. Click to suggest instead (Ctrl/Cmd+Alt+S)"
-            : "Suggesting: your edits become tracked changes. Click to edit instead (Ctrl/Cmd+Alt+S)"
-      }
-      className={`flex shrink-0 items-center gap-1.5 rounded-md px-2.5 py-1.5 text-sm uppercase tracking-wider text-paper transition-colors ${
-        editing ? "bg-coral" : "bg-amber-500"
-      } ${locked ? "cursor-default opacity-80" : "cursor-pointer hover:opacity-90"}`}
-    >
-      {editing ? <IconEditing /> : <IconSuggesting />}
-      <span className="hidden sm:inline">{editing ? "Editing" : "Suggesting"}</span>
-    </button>
+    <div role="group" aria-label="How you are working on the text" className="text-xs uppercase tracking-wider">
+      <ToolbarGroup>
+        {buttons.map((b) => (
+          <ToolbarToggle key={b.c} active={choice === b.c} onClick={() => onChoose(b.c)} title={b.title} activeClass={b.activeClass}>
+            <span className="flex items-center gap-1.5">
+              {b.Icon && <b.Icon />}
+              <span className={b.Icon ? "hidden sm:inline" : ""}>{b.label}</span>
+            </span>
+          </ToolbarToggle>
+        ))}
+      </ToolbarGroup>
+    </div>
   );
 }

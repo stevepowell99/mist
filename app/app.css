@@ -672,9 +672,7 @@ body {
   accent-color: var(--color-coral);
 }
 
-/* Clean view: hide delimiters and comment text only */
-
-/* Clean view: hide delimiters and comment text only */
+/* Clean view (Live view's editor): hide delimiters and comment text only */
 .clean-view .cm-delimiter {
   display: none;
 }
@@ -687,6 +685,25 @@ body {
 /* Keep point markers visible inside hidden comment spans */
 .clean-view .cm-comment .cm-point-marker {
   font-size: 1rem;
+}
+
+/* Final and Original (reading.ts): the editor, read-only, shows the text with
+   every suggestion accepted or rejected. The side a view drops goes, with the
+   delimiters and the comments; the side it keeps, and any highlight, reads as
+   plain text. In Source, Live and drawn blocks alike, since all three carry
+   these classes. */
+.cm-editor.critic-final .cm-deletion,
+.cm-editor.critic-original .cm-addition,
+.cm-editor:is(.critic-final, .critic-original) :is(.cm-delimiter, .cm-comment, .cm-point-marker, .cm-lp-note) {
+  display: none;
+}
+
+.cm-editor.critic-final .cm-addition,
+.cm-editor.critic-original .cm-deletion,
+.cm-editor:is(.critic-final, .critic-original) .cm-highlight {
+  color: inherit;
+  background: none;
+  text-decoration: none;
 }
 
 /* Bubble menu */

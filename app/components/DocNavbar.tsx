@@ -9,7 +9,8 @@ import {
   IconMore,
   IconOutline,
   IconPresent,
-  ModeToggle,
+  ModeRow,
+  type ModeControl,
   ToolbarButton,
   ToolbarGroup,
   ToolbarToggle,
@@ -75,7 +76,7 @@ export default function DocNavbar({
   title: string;
   /** The save badge, plus anything that belongs beside it (git, a note). */
   status: React.ReactNode;
-  mode: { value: "edit" | "suggest"; onToggle: () => void; locked?: boolean };
+  mode: ModeControl;
   view: { value: DocView; onChange: (v: DocView) => void; allowSplit: boolean };
   onPresent?: () => void;
   share: React.ReactNode;
@@ -137,7 +138,7 @@ export default function DocNavbar({
       <div className="flex shrink-0 items-stretch">{status}</div>
 
       <div className="flex shrink-0 items-center gap-2 border-l border-border px-2">
-        <ModeToggle mode={mode.value} onToggle={mode.onToggle} locked={mode.locked} />
+        <ModeRow {...mode} />
         <ToolbarGroup>
           {viewButtons(deck).map(({ view: v, title: t, Icon }) =>
             // Split needs the width for two panes, so a narrow screen drops it.

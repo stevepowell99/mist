@@ -2,7 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Compartment, EditorState, Transaction } from "@codemirror/state";
 import { EditorView, keymap, highlightActiveLine, highlightActiveLineGutter, lineNumbers } from "@codemirror/view";
 import { remember, remembered, rememberedNumber } from "~/lib/remembered";
-import { CRITIC_VIEWS, type CriticView } from "~/lib/critic";
+import { CRITIC_VIEWS, hasSuggestion, type CriticView } from "~/lib/critic";
+import { applyChoice, modeChoice, readingExt, readingView, type ModeChoice } from "~/lib/reading";
 import { useSplitDrag } from "~/lib/useSplitDrag";
 import SplitGutter from "~/components/SplitGutter";
 import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
@@ -52,7 +53,7 @@ import { extractBibPaths } from "~/lib/slides-build";
 import { useFileSync, type FileSyncBuffer, type RecoveryCopy } from "~/lib/useFileSync";
 import { rawFrontmatter } from "~/lib/thread-serialization";
 import { liveThemeCss } from "~/lib/themes";
-import type { DriveMeta } from "~/shared/types";
+import type { DocMode, DriveMeta } from "~/shared/types";
 
 /**
  * A local file, edited.
@@ -118,10 +119,10 @@ type View = "live" | "editor" | "split" | "preview";
 const VIEW_KEY = "gmist.plain.view";
 const REVIEW_KEY = "gmist.plain.review";
 const HELPER_KEY = "gmist.plain.helper";
+/** Edit or Suggest, and the suggestions read marked up, as Final or as Original
+ *  (reading.ts). Kept per file (each key ends with the file's id), so a new file
+ *  opens at Edit with its suggestions marked up. */
 const MODE_KEY = "gmist.plain.mode";
-/** How the Preview shows suggestions: Suggestions, Final or Original. Kept per
- *  file (the key ends with the file's id), so a Final chosen on one file does
- *  not hide the suggestions of the next. */
 const CRITIC_VIEW_KEY = "gmist.plain.criticView";
 /** The editor's share of the split, in percent, kept within SPLIT_MIN..SPLIT_MAX. */
 const SPLIT_KEY = "gmist.plain.split";
@@ -176,18 +177,6 @@ export default function PlainEditor({
   const layoutRef = useRef<View>("live");
   /** Split view: the editor's width, dragged on the divider and remembered per browser. */
   const [splitPct, setSplitPct] = useState(50);
-  const [criticView, setCriticView] = useState<CriticView>("suggestions");
-  const chooseCriticView = useCallback(
-    (v: CriticView) => {
-      setCriticView(v);
-      remember(`${CRITIC_VIEW_KEY}:${fileId}`, v);
-    },
-    [fileId],
-  );
-  useEffect(() => {
-    // After mount: the server has no localStorage.
-    setCriticView(remembered(`${CRITIC_VIEW_KEY}:${fileId}`, CRITIC_VIEWS, "suggestions"));
-  }, [fileId]);
   const splitRef = useRef<HTMLDivElement | null>(null);
   const setSplitClamped = useCallback((p: number) => setSplitPct(Math.min(SPLIT_MAX, Math.max(SPLIT_MIN, p))), []);
   const startSplitDrag = useSplitDrag(splitRef, setSplitClamped);
@@ -209,8 +198,29 @@ export default function PlainEditor({
   );
   /** Suggesting turns every edit into CriticMarkup instead of applying it. It is
    *  a mode of typing, not of storage: the marks are characters in the file. */
-  const [mode, setMode] = useState<"edit" | "suggest">("edit");
-  const modeRef = useRef<"edit" | "suggest">("edit");
+  const [mode, setMode] = useState<DocMode>("edit");
+  const modeRef = useRef<DocMode>("edit");
+  const [criticView, setCriticView] = useState<CriticView>("suggestions");
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- the server has no localStorage, so this corrects the default after mount, per file.
+    setMode(remembered(`${MODE_KEY}:${fileId}`, ["edit", "suggest"] as const, "edit"));
+    setCriticView(remembered(`${CRITIC_VIEW_KEY}:${fileId}`, CRITIC_VIEWS, "suggestions"));
+  }, [fileId]);
+  const choose = useCallback(
+    (c: ModeChoice) => {
+      const next = applyChoice(c);
+      if (next.mode) {
+        setMode(next.mode);
+        remember(`${MODE_KEY}:${fileId}`, next.mode);
+      }
+      setCriticView(next.view);
+      remember(`${CRITIC_VIEW_KEY}:${fileId}`, next.view);
+    },
+    [fileId],
+  );
+  /** Final or Original freezes the buffer, like a conflict, but by its own
+   *  compartment, set ahead of the conflict's (`readingExt`). */
+  const readingComp = useRef(new Compartment());
   /** So the outline can move the cursor and the live layer can be reconfigured. */
   const [editorView, setEditorView] = useState<EditorView | null>(null);
   /** The document text, mirrored into React so the preview can render it. The
@@ -223,6 +233,13 @@ export default function PlainEditor({
   /** The view shown: the one chosen, except that a document has no Deck view
    *  of its own, so a remembered one shows as Live. */
   const shown = viewFor(layout, deck);
+  const suggests = useMemo(() => hasSuggestion(text), [text]);
+  const reading = readingView(criticView, suggests);
+  const readingRef = useRef<CriticView>("suggestions");
+  useEffect(() => {
+    readingRef.current = reading;
+    editorView?.dispatch({ effects: readingComp.current.reconfigure(readingExt(reading)) });
+  }, [editorView, reading]);
   /** Where the cursor is, so a deck can show the slide being written. */
   const [cursorOffset, setCursorOffset] = useState(0);
   /** The slide the deck last reported, which is what Present's notes follow. */
@@ -346,7 +363,6 @@ export default function PlainEditor({
     setOutlineOpen(remembered(OUTLINE_KEY, ["yes", "no"] as const, "no") === "yes");
     setReviewOpen(remembered(REVIEW_KEY, ["yes", "no"] as const, "no") === "yes");
     setHelperOpen(remembered(HELPER_KEY, ["yes", "no"] as const, "no") === "yes");
-    setMode(remembered(MODE_KEY, ["edit", "suggest"] as const, "edit"));
     setSplitPct(rememberedNumber(SPLIT_KEY, SPLIT_MIN, SPLIT_MAX, 50));
   }, []);
 
@@ -540,12 +556,7 @@ export default function PlainEditor({
       key: "s",
       label: "Switch between editing and suggesting",
       group: "view",
-      run: () =>
-        setMode((m) => {
-          const next = m === "edit" ? "suggest" : "edit";
-          remember(MODE_KEY, next);
-          return next;
-        }),
+      run: () => choose(modeRef.current === "edit" ? "suggest" : "edit"),
     },
     ...viewButtons(deck).map((b) => ({ key: b.chord, label: b.label, group: "view" as const, run: () => setLayoutPersist(b.view) })),
     ...(deck
@@ -660,6 +671,7 @@ export default function PlainEditor({
               autocapitalize: "off",
               lang: langRef.current,
             }),
+            readingComp.current.of(readingExt(readingRef.current)),
             editable.current.of(EditorView.editable.of(true)),
             // The document typeset where you type it. Marks stay in the text and
             // are hidden by decorations, so nothing about the file changes. It
@@ -805,14 +817,7 @@ export default function PlainEditor({
             )}
           </>
         }
-        mode={{
-          value: mode,
-          onToggle: () => {
-            const next = mode === "edit" ? "suggest" : "edit";
-            remember(MODE_KEY, next);
-            setMode(next);
-          },
-        }}
+        mode={{ choice: modeChoice(mode, criticView, suggests), onChoose: choose, suggests }}
         view={{ value: shown, onChange: setLayoutPersist, allowSplit: true }}
         onPresent={deck ? present.enter : undefined}
         share={
@@ -928,8 +933,7 @@ export default function PlainEditor({
                   drive={folderId ? ({ fileId, name, folderId } as DriveMeta) : null}
                   assetToken={assetToken}
                   bibLib={bibLib}
-                  criticView={criticView}
-                  onCriticView={chooseCriticView}
+                  criticView={reading}
                 />
               )}
             </div>

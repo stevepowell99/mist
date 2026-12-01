@@ -1,30 +1,11 @@
 // @vitest-environment jsdom
 import { describe, it, expect } from "vitest";
 import { createElement } from "react";
-import { fireEvent } from "@testing-library/react";
 import { renderWithDocument } from "../../helpers/document-context";
-import CleanViewToggle from "~/components/CleanViewToggle";
 import SuggestionList from "~/components/SuggestionList";
 import ShareButton from "~/components/ShareButton";
 import ConnectionStatus from "~/components/ConnectionStatus";
 import Preview from "~/components/Preview";
-
-describe("CleanViewToggle", () => {
-  it("renders checkbox reflecting cleanView state", () => {
-    const { getByText } = renderWithDocument(createElement(CleanViewToggle), {
-      context: { cleanView: true },
-    });
-    expect(getByText("Show editing markup")).toBeTruthy();
-  });
-
-  it("toggle calls toggleCleanView", () => {
-    const { contextValue, getByRole } = renderWithDocument(
-      createElement(CleanViewToggle),
-    );
-    fireEvent.click(getByRole("checkbox"));
-    expect(contextValue.toggleCleanView).toHaveBeenCalledOnce();
-  });
-});
 
 describe("SuggestionList", () => {
   it("lists each suggestion with its own accept/reject", () => {

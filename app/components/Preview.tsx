@@ -5,11 +5,11 @@ import { POS_ANCHOR_CSS } from "~/lib/source-anchors";
 import { renderDocumentHtml } from "~/lib/render-document";
 import { themeCss } from "~/lib/themes";
 import { hasSuggestion } from "~/lib/critic";
-import CriticViewSwitch from "~/components/CriticViewSwitch";
+import { readingView } from "~/lib/reading";
 
 
 export default function Preview() {
-  const { markdown, drive, bibLib, assetToken, frontmatter, criticView, setCriticView } = useDocument();
+  const { markdown, drive, bibLib, assetToken, frontmatter, criticView } = useDocument();
   const suggests = useMemo(() => hasSuggestion(markdown), [markdown]);
   const containerRef = useRef<HTMLDivElement>(null);
 
@@ -32,9 +32,10 @@ export default function Preview() {
       origin: typeof window !== "undefined" ? window.location.origin : "",
       driveToken: drive ? assetToken ?? "" : "",
       bibLib,
-      critic: criticView,
+      // Split's page follows the row's Final or Original, like the editor.
+      critic: readingView(criticView, suggests),
     });
-  }, [mounted, markdown, drive, bibLib, assetToken, criticView]);
+  }, [mounted, markdown, drive, bibLib, assetToken, criticView, suggests]);
 
   // Render any mermaid code blocks into diagrams once the HTML is in the DOM.
   useEffect(() => {
@@ -54,7 +55,6 @@ export default function Preview() {
   return (
     <>
       <style>{`${POS_ANCHOR_CSS}\n${themeStyle}`}</style>
-      {suggests && <CriticViewSwitch value={criticView} onChange={setCriticView} />}
       <div ref={containerRef} className="preview font-serif" dangerouslySetInnerHTML={inner} />
     </>
   );

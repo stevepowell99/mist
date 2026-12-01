@@ -12,7 +12,6 @@ import * as encoding from "lib0/encoding";
 import * as decoding from "lib0/decoding";
 import { MSG_SYNC, MSG_AWARENESS } from "~/shared/constants";
 import { YjsProvider } from "~/lib/yjs-provider";
-import type { DocMode } from "~/shared/types";
 
 /* ---------- Mock Socket ---------- */
 
@@ -172,9 +171,8 @@ describe("CriticMarkup multi-client sync", () => {
       doc,
       awareness,
     );
-    const docState = doc.getMap<string>("docState");
     server.addClient(socket);
-    return { doc, awareness, socket, provider, docState };
+    return { doc, awareness, socket, provider };
   }
 
   function cleanup(...clients: ReturnType<typeof createClient>[]) {
@@ -183,52 +181,6 @@ describe("CriticMarkup multi-client sync", () => {
       c.doc.destroy();
     }
   }
-
-  describe("mode sync via Y.Map", () => {
-    it("defaults to no mode set on fresh document", () => {
-      const a = createClient();
-      expect(a.docState.get("mode")).toBeUndefined();
-      cleanup(a);
-    });
-
-    it("syncs mode from Client A to Client B", () => {
-      const a = createClient();
-      const b = createClient();
-
-      a.docState.set("mode", "suggest" satisfies DocMode);
-
-      expect(b.docState.get("mode")).toBe("suggest");
-      cleanup(a, b);
-    });
-
-    it("mode survives disconnect/reconnect", () => {
-      const a = createClient();
-      a.docState.set("mode", "suggest" satisfies DocMode);
-
-      // A disconnects
-      a.provider.destroy();
-      a.socket.close();
-      server.removeClient(a.socket);
-      a.doc.destroy();
-
-      // B connects later — should get the mode from server
-      const b = createClient();
-      expect(b.docState.get("mode")).toBe("suggest");
-      cleanup(b);
-    });
-
-    it("toggling mode back to edit syncs", () => {
-      const a = createClient();
-      const b = createClient();
-
-      a.docState.set("mode", "suggest" satisfies DocMode);
-      expect(b.docState.get("mode")).toBe("suggest");
-
-      b.docState.set("mode", "edit" satisfies DocMode);
-      expect(a.docState.get("mode")).toBe("edit");
-      cleanup(a, b);
-    });
-  });
 
   describe("CriticMarkup text sync", () => {
     it("Client A types CriticMarkup → Client B sees it", () => {

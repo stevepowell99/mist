@@ -179,6 +179,7 @@ const FEATURES: { title: string; items: string[] }[] = [
     title: "Review",
     items: [
       "Suggest mode records edits as CriticMarkup; accept or reject them",
+      "Edit, Suggest, Final and Original in one row, yours alone; Final and Original read the text with every suggestion accepted or rejected",
       "Threaded comments and highlights, anchored to the text",
     ],
   },
@@ -636,7 +637,9 @@ export default function HelpPanel({ editor = "room" }: { editor?: Editor }) {
                     (<span className="font-mono text-ink">{"{++added++}"}</span> /{" "}
                     <span className="font-mono text-ink">{"{--deleted--}"}</span>) rather than changing the text
                     directly. An edit-link holder accepts or rejects them, one at a time or all at once, from the
-                    comments panel.
+                    comments panel. While the text holds a suggestion, the row beside Edit and Suggest also offers{" "}
+                    <span className="text-ink">Final</span> and <span className="text-ink">Original</span>: the text with
+                    every suggestion accepted or rejected, read-only, for you alone.
                   </p>
                   <div className="divide-y divide-border/60 sm:w-1/2">
                     {REVIEW_KEYS.flatMap((k) => chords.filter((c) => c.key === k).map(chordRow)).map((s) => (

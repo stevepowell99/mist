@@ -194,6 +194,8 @@ function buildToolbar(view: EditorView, canEdit: boolean, threads: boolean): { d
  */
 export function selectionToolbar(getCanEdit: () => boolean, { threads = true }: { threads?: boolean } = {}) {
   const tooltipsFor = (state: EditorView["state"], byClick: boolean): readonly Tooltip[] => {
+    // A reading view (Final or Original) is read-only: nothing to accept, reject or comment on.
+    if (state.readOnly) return [];
     const sel = state.selection.main;
     if (sel.empty && !(byClick && onMarkup(state.doc.toString(), sel.head, getCanEdit(), threads))) return [];
     return [{ pos: sel.from, above: true, arrow: false, create: (view) => buildToolbar(view, getCanEdit(), threads) }];
@@ -201,7 +203,7 @@ export function selectionToolbar(getCanEdit: () => boolean, { threads = true }: 
   const field = StateField.define<readonly Tooltip[]>({
     create: (state) => tooltipsFor(state, false),
     update(value, tr) {
-      if (!tr.docChanged && tr.selection === undefined) return value;
+      if (!tr.docChanged && tr.selection === undefined && !tr.reconfigured) return value;
       return tooltipsFor(tr.state, tr.isUserEvent("select.pointer"));
     },
     provide: (f) => showTooltip.computeN([f], (state) => state.field(f)),

@@ -79,8 +79,9 @@ export interface DocumentContextValue {
    *  path to reference, or null if not a Drive doc / the upload failed. */
   uploadImage: (file: File) => Promise<string | null>;
 
-  // Mode
+  // How this person works on the text (reading.ts): their own, never shared.
   mode: DocMode;
+  setMode: (mode: DocMode) => void;
   toggleMode: () => void;
 
   // Preview
@@ -92,11 +93,7 @@ export interface DocumentContextValue {
   setPreview: (show: boolean) => void;
   setPreviewHeld: (held: boolean) => void;
 
-  // Clean view
-  cleanView: boolean;
-  toggleCleanView: () => void;
-  setCleanView: (on: boolean) => void;
-  /** How the Preview shows suggestions (Suggestions, Final, Original). */
+  /** How this person reads the suggestions: marked up, Final or Original. */
   criticView: CriticView;
   setCriticView: (view: CriticView) => void;
 
@@ -271,7 +268,7 @@ export function DocumentProvider({
   // edit elsewhere (a collaborator typing above) cannot shift it while the
   // comment is being typed.
   const [commentSlide, setCommentSlide] = useState<{ at: Y.RelativePosition; label: string } | null>(null);
-  const [cleanView, setCleanView] = useState(true);
+  const [ownMode, setOwnMode] = useState<DocMode>("edit");
   const [criticView, setCriticView] = useState<CriticView>("suggestions");
   // Bumped when the editor toolbar asks to reply to a thread; ThreadList passes
   // the count to the matching panel, which opens its reply input on a change.
@@ -308,10 +305,13 @@ export function DocumentProvider({
     setActiveThreadId((prev) => (prev === id ? prev : id));
   }, [cursorOffset, markdown, threads, setActiveThreadId]);
 
+  const setMode = useCallback((m: DocMode) => setOwnMode(m), []);
+  // The S chord: the other mode, back on the marked-up text.
   const toggleMode = useCallback(() => {
     if (role !== "edit") return;
-    yjs.setMode(yjs.mode === "edit" ? "suggest" : "edit");
-  }, [yjs, role]);
+    setOwnMode((m) => (m === "edit" ? "suggest" : "edit"));
+    setCriticView("suggestions");
+  }, [role]);
 
   // Hand the serialized document to the transport. For a room that relays it to
   // the agent, which writes it out on an explicit save; for a local file it IS
@@ -621,10 +621,6 @@ export function DocumentProvider({
     setPreviewToggled(show);
   }, []);
 
-  const toggleCleanView = useCallback(() => {
-    setCleanView((v) => !v);
-  }, []);
-
   const handleViewReady = useCallback((v: EditorView | null) => {
     setView(v);
   }, []);
@@ -802,17 +798,15 @@ export function DocumentProvider({
     cssClasses,
     assetToken,
     uploadImage,
-    // Suggest-role users are locked to suggest regardless of the shared mode
-    mode: role === "suggest" ? "suggest" : yjs.mode,
+    // Suggest-role users are locked to suggest whatever they last chose
+    mode: role === "suggest" ? "suggest" : ownMode,
+    setMode,
     toggleMode,
     showPreview,
     previewToggled,
     togglePreview,
     setPreview,
     setPreviewHeld,
-    cleanView,
-    toggleCleanView,
-    setCleanView,
     criticView,
     setCriticView,
     commentActive,

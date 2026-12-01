@@ -17,7 +17,8 @@ import { QuickOpenTrigger } from "~/components/QuickOpen";
 import { useSplitDrag } from "~/lib/useSplitDrag";
 import { deckIndexForOffset, deckSlideTarget, offsetForDeckIndex } from "~/lib/slide-cursor";
 import { docFileKey, loadDocSettings, saveDocSettings } from "~/lib/doc-settings";
-import { asCriticView } from "~/lib/critic";
+import { asCriticView, hasSuggestion } from "~/lib/critic";
+import { applyChoice, modeChoice, readingView, type ModeChoice } from "~/lib/reading";
 import { liveThemeCss } from "~/lib/themes";
 import { resolveAssetSrc } from "~/lib/asset-urls";
 import { usePresence } from "~/lib/usePresence";
@@ -32,7 +33,6 @@ import UserName from "~/components/UserName";
 import SaveStatus from "~/components/SaveStatus";
 import VersionChooser from "~/components/VersionChooser";
 import ShareButton, { deckPdfLink, docPdfLink } from "~/components/ShareButton";
-import CleanViewToggle from "~/components/CleanViewToggle";
 import SuggestionList from "~/components/SuggestionList";
 import CommentInput from "~/components/CommentInput";
 import ThreadList from "~/components/ThreadList";
@@ -206,9 +206,9 @@ function DocumentLayout({ id, local, initialLive }: { id: string; local: boolean
     setEditorText,
     markUserEdited,
     activeCommentRange,
-    cleanView,
     setCursor,
     mode,
+    setMode,
     toggleMode,
     role,
     drive,
@@ -227,7 +227,6 @@ function DocumentLayout({ id, local, initialLive }: { id: string; local: boolean
     setAutoSave,
     followCursor,
     setFollowCursor,
-    setCleanView,
     criticView,
     setCriticView,
     commentActive,
@@ -237,6 +236,16 @@ function DocumentLayout({ id, local, initialLive }: { id: string; local: boolean
 
   const title = fileTitle(drive, id);
   const deck = isSlideDeck(markdown, frontmatter);
+  // The Edit, Suggest, Final and Original row (reading.ts).
+  const suggests = useMemo(() => hasSuggestion(markdown), [markdown]);
+  const choose = useCallback(
+    (c: ModeChoice) => {
+      const next = applyChoice(c);
+      if (next.mode && role === "edit") setMode(next.mode);
+      setCriticView(next.view);
+    },
+    [role, setMode, setCriticView],
+  );
   // A document's page is its Live view, so Live wears the document's theme.
   const liveTheme = useMemo(() => (deck ? "" : liveThemeCss(frontmatter)), [deck, frontmatter]);
   const slidesMode = showPreview && deck;
@@ -432,7 +441,7 @@ function DocumentLayout({ id, local, initialLive }: { id: string; local: boolean
     }
     if (typeof s.followCursor === "boolean") setFollowCursor(s.followCursor);
     if (typeof s.followSlide === "boolean") setFollowSlide(s.followSlide);
-    if (typeof s.cleanView === "boolean") setCleanView(s.cleanView);
+    setMode(s.mode === "suggest" ? "suggest" : "edit");
     setCriticView(asCriticView(s.criticView) ?? "suggestions");
     if (typeof s.asideCollapsed === "boolean") setAsideCollapsed(s.asideCollapsed);
     settingsLoaded.current = true;
@@ -443,10 +452,11 @@ function DocumentLayout({ id, local, initialLive }: { id: string; local: boolean
     // Debounced so a divider drag (editorPct changes per frame) writes once, on
     // settle. previewToggled, not showPreview, so a hover-peek is not persisted.
     const t = setTimeout(() => {
-      saveDocSettings(fileKey, { editorPct, showPreview: previewToggled, livePreview, followCursor, followSlide, cleanView, criticView, asideCollapsed });
+      // A suggest link's mode is the link's, not a choice to remember.
+      saveDocSettings(fileKey, { editorPct, showPreview: previewToggled, livePreview, followCursor, followSlide, criticView, asideCollapsed, ...(role === "edit" ? { mode } : {}) });
     }, 200);
     return () => clearTimeout(t);
-  }, [fileKey, editorPct, previewToggled, livePreview, followCursor, followSlide, cleanView, criticView, asideCollapsed]);
+  }, [fileKey, editorPct, previewToggled, livePreview, followCursor, followSlide, criticView, asideCollapsed, mode, role]);
 
   // A comment (suggest) link to a deck that names no view opens on the deck:
   // Preview, with the comments panel and Comment on slide, whatever layout this
@@ -916,7 +926,7 @@ function DocumentLayout({ id, local, initialLive }: { id: string; local: boolean
             <SaveStatus />
           </>
         }
-        mode={{ value: mode, onToggle: () => role === "edit" && toggleMode(), locked: role !== "edit" }}
+        mode={{ choice: modeChoice(mode, criticView, suggests), onChoose: choose, locked: role !== "edit", suggests }}
         view={{ value: view, onChange: setView, allowSplit: isDesktop }}
         onPresent={deck ? presentMode.enter : undefined}
         share={<ShareButton />}
@@ -1045,7 +1055,7 @@ function DocumentLayout({ id, local, initialLive }: { id: string; local: boolean
                 awareness={yjs.awareness}
                 mode={mode}
                 canEdit={role === "edit"}
-                cleanView={cleanView}
+                reading={readingView(criticView, suggests)}
                 live={view === "live"}
                 resolveSrc={resolveEditorSrc}
                 activeComment={activeCommentRange}
@@ -1134,7 +1144,6 @@ function DocumentLayout({ id, local, initialLive }: { id: string; local: boolean
             </div>
             <div ref={asideScrollRef} className="flex-1 overflow-y-auto">
               <SuggestionList />
-              {mode === "suggest" && <CleanViewToggle />}
               <div className="border-t border-border" />
               <CommentInput />
               <ThreadList />

@@ -27,6 +27,8 @@ import { iconSource } from "~/lib/cm-icons";
 import { chordKeys, useChords } from "~/lib/chord";
 import type { BibLibrary } from "~/lib/citations";
 import type { DocMode } from "~/shared/types";
+import type { CriticView } from "~/lib/critic";
+import { readingExt } from "~/lib/reading";
 
 /**
  * Paste handler: when the clipboard holds an image (a screenshot, a copied
@@ -91,7 +93,7 @@ export default function CodeMirrorEditor({
   awareness,
   mode = "suggest",
   canEdit = false,
-  cleanView = false,
+  reading = "suggestions",
   live = false,
   resolveSrc,
   activeComment = null,
@@ -112,7 +114,9 @@ export default function CodeMirrorEditor({
   /** The user may apply edits (edit-link role): enables the selection toolbar's
    *  accept/reject and comment resolve/delete actions. */
   canEdit?: boolean;
-  cleanView?: boolean;
+  /** Final or Original: read-only, with the side of each suggestion the view
+   *  drops hidden (`reading.ts`). */
+  reading?: CriticView;
   /** Live view: the markdown hidden everywhere, blocks drawn. */
   live?: boolean;
   /** Turn an image's markdown src into a loadable URL, for live preview's inline
@@ -218,12 +222,13 @@ export default function CodeMirrorEditor({
   // the editor takes focus: click once and the styling vanishes.
   const attrsCompRef = useRef<Compartment | null>(null);
   if (!attrsCompRef.current) attrsCompRef.current = new Compartment();
-  const cleanRef = useRef(cleanView);
-  cleanRef.current = cleanView;
-  const editorClasses = (clean: boolean, isLive: boolean) =>
-    EditorView.editorAttributes.of({
-      class: [clean ? "clean-view" : "", isLive ? "live-preview" : ""].filter(Boolean).join(" "),
-    });
+  // Live view hides the markup everywhere, CriticMarkup's delimiters included.
+  const editorClasses = (isLive: boolean) =>
+    EditorView.editorAttributes.of({ class: isLive ? "live-preview clean-view" : "" });
+  const readingCompRef = useRef<Compartment | null>(null);
+  if (!readingCompRef.current) readingCompRef.current = new Compartment();
+  const readingRef = useRef(reading);
+  readingRef.current = reading;
 
   useEffect(() => {
     const parent = ref.current;
@@ -287,7 +292,8 @@ export default function CodeMirrorEditor({
         langCompRef.current!.of(spellcheckExt(langRef.current)),
         bibField.init(() => bibRef.current),
         liveCompRef.current!.of(liveRef.current ? liveExt() : []),
-        attrsCompRef.current!.of(editorClasses(cleanRef.current, liveRef.current)),
+        attrsCompRef.current!.of(editorClasses(liveRef.current)),
+        readingCompRef.current!.of(readingExt(readingRef.current)),
         autocompletion({
           override: [
             slashSource(),
@@ -344,14 +350,20 @@ export default function CodeMirrorEditor({
     view.dispatch({ effects: setActiveComment.of(activeComment) });
   }, [activeComment]);
 
-  // Clean view (hides CriticMarkup delimiters) and live preview both style the
-  // whole editor through one class attribute, kept in step here.
+  // Live view styles the whole editor through its class attribute.
   useEffect(() => {
     const view = viewRef.current;
     if (!view || !attrsCompRef.current) return;
-    view.dispatch({ effects: attrsCompRef.current.reconfigure(editorClasses(cleanView, live)) });
+    view.dispatch({ effects: attrsCompRef.current.reconfigure(editorClasses(live)) });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cleanView, live]);
+  }, [live]);
+
+  // Final or Original: read-only, with the dropped side of each suggestion hidden.
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view || !readingCompRef.current) return;
+    view.dispatch({ effects: readingCompRef.current.reconfigure(readingExt(reading)) });
+  }, [reading]);
 
   // Live preview: swap the decoration extension in.
   useEffect(() => {

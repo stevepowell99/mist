@@ -7,7 +7,7 @@
  * layout. Theme and the autosave safety toggle are deliberately NOT here; they
  * stay global.
  */
-import type { DriveMeta } from "~/shared/types";
+import type { DocMode, DriveMeta } from "~/shared/types";
 import type { CriticView } from "~/lib/critic";
 
 export interface DocSettings {
@@ -22,9 +22,9 @@ export interface DocSettings {
   followCursor?: boolean;
   /** Editor cursor follows the deck's slide when you navigate it (decks). */
   followSlide?: boolean;
-  /** CriticMarkup delimiters hidden in the editor. */
-  cleanView?: boolean;
-  /** How the document Preview shows suggestions. */
+  /** Editing or suggesting (reading.ts). */
+  mode?: DocMode;
+  /** Reading the suggestions marked up, as Final or as Original. */
   criticView?: CriticView;
   /** Comments panel collapsed. */
   asideCollapsed?: boolean;
@@ -32,9 +32,9 @@ export interface DocSettings {
 
 const KEY = "mistDocSettings";
 const DEFAULT_ENTRY = "_default";
-/** Settings a new file does not inherit: a Final or Original Preview chosen on
- *  one file would otherwise hide the suggestions of the next one opened. */
-const FILE_ONLY: (keyof DocSettings)[] = ["criticView"];
+/** Settings a new file does not inherit: a file opens at Edit, with its
+ *  suggestions marked up, whatever the last file was left in. */
+const FILE_ONLY: (keyof DocSettings)[] = ["mode", "criticView"];
 
 /** A stable key for a file across re-imports: Drive file id, or the doc id for
  *  an unbacked doc. */

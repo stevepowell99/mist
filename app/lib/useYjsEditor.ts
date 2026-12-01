@@ -5,7 +5,6 @@ import { Awareness } from "y-protocols/awareness";
 import { YjsProvider } from "./yjs-provider";
 import { agentTransport } from "./doc-transport";
 import { useUserIdentity } from "./useUserIdentity";
-import type { DocMode } from "~/shared/types";
 
 export function useYjsEditor(docId: string, docKey: string | null = null) {
   // Tie the doc's identity to the document id (and recreate it if the id ever
@@ -16,7 +15,6 @@ export function useYjsEditor(docId: string, docKey: string | null = null) {
   const doc = useMemo(() => new Y.Doc({ guid: docId }), [docId]);
   const awareness = useMemo(() => new Awareness(doc), [doc]);
   const { user, setName: setUserName, needsName, dismissNamePrompt } = useUserIdentity();
-  const docState = useMemo(() => doc.getMap<string>("docState"), [doc]);
   const providerRef = useRef<YjsProvider | null>(null);
   const [synced, setSynced] = useState(false);
   // Idle pause: an open WebSocket keeps the document's Durable Object active
@@ -24,38 +22,12 @@ export function useYjsEditor(docId: string, docKey: string | null = null) {
   // hidden, drop the connection so the DO goes cold; reconnect on return.
   const [paused, setPaused] = useState(false);
   const pausedRef = useRef(false);
-  // Edit is the default for an edit-link user; suggest-link users are forced to
-  // suggest in DocumentContext regardless. Either can switch deliberately.
-  const [mode, setModeState] = useState<DocMode>("edit");
 
   const socket = useAgent({
     agent: "document-agent",
     name: docId,
     query: docKey ? { k: docKey } : undefined,
   });
-
-  // Observe docState Y.Map for mode changes from other clients
-  useEffect(() => {
-    const observer = () => {
-      const m = docState.get("mode");
-      if (m === "edit" || m === "suggest") {
-        setModeState(m);
-      }
-    };
-    docState.observe(observer);
-    // Read initial value
-    observer();
-    return () => {
-      docState.unobserve(observer);
-    };
-  }, [docState]);
-
-  const setMode = useCallback(
-    (newMode: DocMode) => {
-      docState.set("mode", newMode);
-    },
-    [docState],
-  );
 
   // Publish identity to awareness so cursors relabel live when the name changes
   useEffect(() => {
@@ -146,5 +118,5 @@ export function useYjsEditor(docId: string, docKey: string | null = null) {
   // socket, so the same code drives a local file, which has no socket at all.
   const transport = useMemo(() => agentTransport(socket), [socket]);
 
-  return { doc, awareness, socket, transport, synced, paused, resume, user, setUserName, needsName, dismissNamePrompt, mode, setMode, docState };
+  return { doc, awareness, socket, transport, synced, paused, resume, user, setUserName, needsName, dismissNamePrompt };
 }
