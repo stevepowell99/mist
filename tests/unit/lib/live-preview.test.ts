@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { markdownLanguage } from "@codemirror/lang-markdown";
-import { hideRanges, liveBlocks, unfinishedDiv } from "~/lib/cm-live-preview";
+import { EditorState } from "@codemirror/state";
+import { editCaret, hideRanges, liveBlocks, livePreview } from "~/lib/cm-live-preview";
 import { parseBib } from "~/lib/citations";
 
 /** The text each range hidden with nothing in its place covers, which is
@@ -178,9 +179,22 @@ describe("live view hides CriticMarkup delimiters", () => {
     expect(hidden("A note{>>check this<<} here.\n", { inlineComments: true })).toEqual(["{>>", "<<}"]);
   });
 
-  it("keeps an empty span's marks, so the cursor has a place inside it to type", () => {
-    // The toolbar's Insert leaves `{++++}` with the cursor between the marks.
-    expect(hidden("An {++++} insert and {++kept++} word.\n")).toEqual(["{++", "++}"]);
+  it("shows a construct as written where an edit left the caret inside it", () => {
+    // The toolbar's Insert leaves `{++++}` with the caret between the marks.
+    const insert = "An {++++} insert and {++kept++} word.\n";
+    expect(hidden(insert)).toEqual(["{++++}", "{++", "++}"]);
+    expect(hidden(insert, { caret: 6 })).toEqual(["{++", "++}"]);
+    // `/span` leaves the caret in the attributes, after the bare dot.
+    const span = "A [word]{.hl .} here.\n";
+    expect(hidden(span)).toEqual(["[", "]{.hl .}"]);
+    expect(hidden(span, { caret: 14 })).toEqual(["["]);
+    // At a hidden run's edge the caret is outside it, and nothing shows.
+    expect(hidden(span, { caret: 15 })).toEqual(["[", "]{.hl .}"]);
+    // `/image` leaves the caret in the address: the markup shows, not the picture.
+    const picture = "See ![alt](pic.png) now.\n";
+    const drawn = (caret: number | null) => hideRanges(picture, { caret }).some((r) => !!r.show && "image" in r.show);
+    expect(drawn(null)).toBe(true);
+    expect(drawn(11)).toBe(false);
   });
 
   it("hides the marks inside a suggestion too, merged with its braces", () => {
@@ -251,13 +265,17 @@ describe("live view draws the blocks", () => {
     expect(kinds("::: {.bg-teal .solid}\nText\n:::\n")).toEqual(["hide", "hide"]);
   });
 
-  it("shows a div being written as written, so the class picker keeps its fence", () => {
-    // `/panel` leaves the cursor after the bare dot to pick a colour.
-    expect(unfinishedDiv("::: {.panel .}\n\ncontent\n\n:::")).toBe(true);
-    expect(unfinishedDiv("::: {.panel .yellow}\nText\n:::")).toBe(false);
-    expect(unfinishedDiv("A line with {.x .} in it")).toBe(false);
-    expect(blocks("::: {.panel .}\n\ncontent\n\n:::\n")).toEqual([]);
-    expect(blocks("::: {.cards .}\n- a\n:::\n")).toEqual([]);
+  it("shows a block as written where an edit left the caret inside it", () => {
+    const parse = (t: string) => markdownLanguage.parser.parse(t);
+    // `/panel` leaves the caret after the bare dot in the fence, to pick a colour.
+    const panel = "::: {.panel .}\n\ncontent\n\n:::\n";
+    expect(liveBlocks(panel, parse(panel)).blocks.map((b) => panel.slice(b.from, b.to))).toEqual(["::: {.panel .}", ":::"]);
+    expect(liveBlocks(panel, parse(panel), 13).blocks.map((b) => panel.slice(b.from, b.to))).toEqual([":::"]);
+    // A snippet's field inside a drawn div: the div shows as written.
+    const cards = "::: {.cards}\n- a\n:::\n";
+    expect(liveBlocks(cards, parse(cards), 15).blocks).toEqual([]);
+    // At the block's edge the caret is outside it, and the div stays drawn.
+    expect(liveBlocks(cards, parse(cards), 0).blocks).toHaveLength(1);
   });
 
   it("hides frontmatter, style blocks, HTML comments and the Garden's callout markers", () => {
@@ -276,5 +294,26 @@ describe("live view draws the blocks", () => {
     const { deck } = liveBlocks(text, markdownLanguage.parser.parse(text));
     expect(deck).toBe(true);
     expect(blocks(text).map((b) => b[0])).toEqual(["hide", "slide", "hide", "slide"]);
+  });
+});
+
+describe("the caret an edit leaves (editCaret)", () => {
+  const start = () => EditorState.create({ doc: "Some text.\n", extensions: [livePreview()] });
+
+  it("is the caret after an edit, and stays while the edits go on", () => {
+    let s = start();
+    expect(editCaret(s)).toBeNull();
+    s = s.update({ changes: { from: 4, insert: " {++++}" }, selection: { anchor: 8 } }).state;
+    expect(editCaret(s)).toBe(8);
+    s = s.update({ changes: { from: 8, insert: "x" }, selection: { anchor: 9 }, userEvent: "input.type" }).state;
+    expect(editCaret(s)).toBe(9);
+  });
+
+  it("goes when the keys or the mouse move the caret, or a jump places it", () => {
+    const s = start().update({ changes: { from: 4, insert: " {++++}" }, selection: { anchor: 8 } }).state;
+    expect(editCaret(s.update({ selection: { anchor: 2 }, userEvent: "select" }).state)).toBeNull();
+    expect(editCaret(s.update({ selection: { anchor: 2 }, userEvent: "select.pointer" }).state)).toBeNull();
+    // The outline, a comment card or a drawn block's click: a placement, not an edit.
+    expect(editCaret(s.update({ selection: { anchor: 2 } }).state)).toBeNull();
   });
 });

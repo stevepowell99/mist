@@ -22,6 +22,7 @@ import {
   type Text,
 } from "@codemirror/state";
 import { syntaxTree, HighlightStyle, syntaxHighlighting } from "@codemirror/language";
+import { hasNextSnippetField, hasPrevSnippetField } from "@codemirror/autocomplete";
 import { markdownLanguage } from "@codemirror/lang-markdown";
 import { tags } from "@lezer/highlight";
 import type { SyntaxNode, SyntaxNodeRef, Tree } from "@lezer/common";
@@ -107,6 +108,9 @@ interface Ctx {
   /** The document's BibTeX library, when it has one, for showing a citation as
    *  the reference it stands for. */
   bib?: BibLibrary | null;
+  /** The caret an edit left where it is (`editCaret`), or null: a hidden range
+   *  holding it strictly inside shows as written. */
+  caret?: number | null;
 }
 
 /** Whitespace run after `pos`, so `## ` hides whole and the text does not indent. */
@@ -156,8 +160,9 @@ function crossesCritic(ctx: Ctx, a: number, b: number): boolean {
 /**
  * Walk the parsed tree between `from` and `to` and return the ranges to hide,
  * ordered and non-overlapping. Positions are the tree's own, which for the
- * editor are absolute document positions. Nothing here reads the selection:
- * in Live view a mark is hidden wherever the cursor is.
+ * editor are absolute document positions. Nothing here reads the selection: a
+ * mark is hidden wherever the cursor is, except for the one caret an edit left
+ * inside it (`ctx.caret`), where typing is wanted.
  */
 function collect(tree: Tree, ctx: Ctx, from: number, to: number): HideRange[] {
   const out: HideRange[] = [];
@@ -327,10 +332,6 @@ function collect(tree: Tree, ctx: Ctx, from: number, to: number): HideRange[] {
       add(s.from, s.to, { note: true });
       continue;
     }
-    // An empty span, such as the `{++++}` the toolbar's Insert leaves for the
-    // typing, keeps its marks: hidden, they merge into one range with no place
-    // inside it for the cursor, and the typing lands outside as a plain edit.
-    if (s.contentTo <= s.contentFrom) continue;
     add(s.from, s.contentFrom);
     if (s.sep) add(s.sep.from, s.sep.to);
     add(s.contentTo, s.to);
@@ -470,10 +471,12 @@ function collect(tree: Tree, ctx: Ctx, from: number, to: number): HideRange[] {
     prevHide = copy;
     hiddenTo = copy.to;
   }
-  return kept;
+  // Last, after merging, so a run hidden as one atom shows as one.
+  const caret = ctx.caret;
+  return caret == null ? kept : kept.filter((r) => !(isHiding(r) && r.from < caret && caret < r.to));
 }
 
-function textCtx(text: string, notes: boolean, bib: BibLibrary | null): Ctx {
+function textCtx(text: string, notes: boolean, bib: BibLibrary | null, caret: number | null = null): Ctx {
   const lineStarts = [0];
   for (let i = 0; i < text.length; i++) if (text[i] === "\n") lineStarts.push(i + 1);
   return {
@@ -493,17 +496,22 @@ function textCtx(text: string, notes: boolean, bib: BibLibrary | null): Ctx {
     critic: criticSpans(text),
     notes,
     bib,
+    caret,
   };
 }
 
 /**
  * The hide decision as a pure function: parse `text` and return what Live view
  * hides. Same logic the plugin runs. `inlineComments` keeps a comment's words
- * (the local editor, where the text is the comment's only copy).
+ * (the local editor, where the text is the comment's only copy); `caret` is the
+ * caret an edit left (`editCaret`).
  */
-export function hideRanges(text: string, opts: { bib?: BibLibrary | null; inlineComments?: boolean } = {}): HideRange[] {
+export function hideRanges(
+  text: string,
+  opts: { bib?: BibLibrary | null; inlineComments?: boolean; caret?: number | null } = {},
+): HideRange[] {
   const tree = markdownLanguage.parser.parse(text);
-  return collect(tree, textCtx(text, !opts.inlineComments, opts.bib ?? null), 0, text.length);
+  return collect(tree, textCtx(text, !opts.inlineComments, opts.bib ?? null, opts.caret ?? null), 0, text.length);
 }
 
 export interface SlidePart {
@@ -698,18 +706,6 @@ export function liveBox(part: { from: number; text: string }): LiveBox | null {
   return { fences, lines: out, style };
 }
 
-/**
- * Whether a div's opening fence ends in a bare dot, `::: {.panel .}`: the class
- * picker is open on it (`/panel` puts the cursor there to pick a colour), so
- * Live view shows the div as written until a class is chosen. Hidden or drawn,
- * the fence would have no place for the cursor, and the picker's typing would
- * land in the text below.
- */
-export function unfinishedDiv(text: string): boolean {
-  const attrs = /^\s*:::+\s*\{([^}]*)\}/.exec(text.slice(0, text.indexOf("\n") >>> 0));
-  return !!attrs && attrs[1].split(/\s+/).includes(".");
-}
-
 export type LiveBlockKind = "slide" | "part" | "table" | "mermaid" | "code" | "rule" | "hide";
 
 /** A run of whole lines Live view draws (or hides) in place of its source. */
@@ -730,7 +726,11 @@ export interface LiveBlock {
  * inside a drawn div belongs to the div. `boxes` are the divs edited in place
  * (`liveBox`).
  */
-export function liveBlocks(text: string, tree: Tree): { deck: boolean; blocks: LiveBlock[]; boxes: LiveBox[] } {
+export function liveBlocks(
+  text: string,
+  tree: Tree,
+  caret: number | null = null,
+): { deck: boolean; blocks: LiveBlock[]; boxes: LiveBox[] } {
   const { body } = stripFrontmatter(text);
   const bodyOffset = text.length - body.length;
   const lineEndAt = (pos: number) => {
@@ -760,8 +760,6 @@ export function liveBlocks(text: string, tree: Tree): { deck: boolean; blocks: L
     }
   } else {
     for (const part of slideParts(body, [], bodyOffset)) {
-      // A div being written shows as written, fence and all (`unfinishedDiv`).
-      if (unfinishedDiv(part.text)) continue;
       const box = liveBox(part);
       if (!box) {
         add(part.from, part.to, "part");
@@ -826,7 +824,9 @@ export function liveBlocks(text: string, tree: Tree): { deck: boolean; blocks: L
     blocks.push(b);
     lastTo = b.to;
   }
-  return { deck, blocks, boxes };
+  // A block holding the caret an edit left inside it shows as written (`editCaret`).
+  const shown = caret == null ? blocks : blocks.filter((b) => !(b.from < caret && caret < b.to));
+  return { deck, blocks: shown, boxes };
 }
 
 /** Where a click on a drawn block, or on a picture, goes: Split, with the
@@ -1067,7 +1067,36 @@ function stateCtx(state: EditorState): Ctx {
     critic: docCritic(state.doc),
     notes: state.facet(notesFacet),
     bib: bibOf(state),
+    caret: editCaret(state),
   };
+}
+
+/**
+ * Whether an edit put the caret where it is (Steve, 1 December 2026). Live view
+ * hides markdown wherever the caret is, but an edit can leave the caret inside
+ * hidden syntax on purpose: a snippet's field (`/panel`'s colour, `/span`'s
+ * class, an image's address), the toolbar's Insert, a picker's choice. Typing
+ * there landed outside the construct, so the construct the caret is inside
+ * shows as written until it leaves. On after any edit; kept while a snippet is
+ * moving between its fields; off after the caret is moved by the keys or the
+ * mouse, or placed by a jump (the outline, a comment card, a drawn block's click),
+ * so reading and moving about never reveal anything.
+ */
+const caretPlaced = StateField.define<boolean>({
+  create: () => false,
+  update(value, tr) {
+    if (tr.docChanged) return true;
+    if (!tr.selection) return value;
+    if (tr.isUserEvent("select")) return false;
+    return value && (hasNextSnippetField(tr.state) || hasPrevSnippetField(tr.state));
+  },
+});
+
+/** The caret an edit left (`caretPlaced`), or null. A hidden mark or block that
+ *  holds it strictly inside shows as written; ordinary moves cannot put the
+ *  caret there, since those are atoms. */
+export function editCaret(state: EditorState): number | null {
+  return state.field(caretPlaced, false) ? state.selection.main.head : null;
 }
 
 interface Built {
@@ -1149,7 +1178,13 @@ const livePlugin = (resolveSrc: (src: string) => string) =>
       }
       update(u: ViewUpdate) {
         const tree = syntaxTree(u.state);
-        if (u.docChanged || u.viewportChanged || tree !== this.tree || bibOf(u.state) !== bibOf(u.startState)) {
+        if (
+          u.docChanged ||
+          u.viewportChanged ||
+          tree !== this.tree ||
+          bibOf(u.state) !== bibOf(u.startState) ||
+          editCaret(u.state) !== editCaret(u.startState)
+        ) {
           this.built = build(u.view, resolveSrc);
           this.tree = tree;
         }
@@ -1399,7 +1434,7 @@ interface BlockState {
 
 function buildBlocks(state: EditorState): BlockState {
   try {
-    const { deck, blocks, boxes } = liveBlocks(state.doc.toString(), syntaxTree(state));
+    const { deck, blocks, boxes } = liveBlocks(state.doc.toString(), syntaxTree(state), editCaret(state));
     const bib = bibOf(state);
     const all: Range<Decoration>[] = [];
     const atoms = new RangeSetBuilder<Decoration>();
@@ -1436,12 +1471,18 @@ function buildBlocks(state: EditorState): BlockState {
  * on a new syntax tree as well as a new document, which is what catches the
  * background parse finishing (see `livePlugin`); and when the bib lands, so a
  * drawn slide's citations show as references. Nothing here reads the
- * selection: a block stays drawn wherever the cursor is.
+ * selection: a block stays drawn wherever the cursor is, except one holding the
+ * caret an edit left inside it (`editCaret`).
  */
 const blockField = StateField.define<BlockState>({
   create: (state) => buildBlocks(state),
   update(value, tr) {
-    if (!tr.docChanged && syntaxTree(tr.startState) === syntaxTree(tr.state) && bibOf(tr.startState) === bibOf(tr.state)) {
+    if (
+      !tr.docChanged &&
+      syntaxTree(tr.startState) === syntaxTree(tr.state) &&
+      bibOf(tr.startState) === bibOf(tr.state) &&
+      editCaret(tr.startState) === editCaret(tr.state)
+    ) {
       return value;
     }
     return buildBlocks(tr.state);
@@ -1690,6 +1731,7 @@ export const livePreview = (
 ) => {
   const plugin = livePlugin(opts.resolveSrc ?? ((s) => s));
   return [
+    caretPlaced,
     plugin,
     blockField,
     notesFacet.of(!opts.inlineComments),

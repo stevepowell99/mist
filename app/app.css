@@ -687,11 +687,9 @@ body {
   accent-color: var(--color-coral);
 }
 
-/* Clean view (Live view's editor): hide delimiters and comment text only */
-.clean-view .cm-delimiter {
-  display: none;
-}
-
+/* Clean view (Live view's editor): comment text only. The CriticMarkup
+   delimiters are hidden by the Live view's own layer (`cm-live-preview.ts`),
+   which also shows them where an edit left the caret inside one. */
 .clean-view .cm-comment {
   font-size: 0;
   text-decoration: none;
