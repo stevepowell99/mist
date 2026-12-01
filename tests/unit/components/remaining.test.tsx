@@ -20,6 +20,17 @@ describe("SuggestionList", () => {
     expect(getByText("Reject all")).toBeTruthy();
   });
 
+  it("lists the suggestions without Accept or Reject while the text is read as Final", () => {
+    const { getByText, queryByText } = renderWithDocument(
+      createElement(SuggestionList),
+      { context: { markdown: "a {--old--} b {++new++} c", mode: "edit", suggests: true, reading: "final" } },
+    );
+    expect(getByText("Insert")).toBeTruthy();
+    expect(queryByText("Accept")).toBeNull();
+    expect(queryByText("Accept all")).toBeNull();
+    expect(getByText(/Final is read-only/)).toBeTruthy();
+  });
+
   it("prompts in suggest mode when there is nothing to review", () => {
     const { queryByText } = renderWithDocument(
       createElement(SuggestionList),

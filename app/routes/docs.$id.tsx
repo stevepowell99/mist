@@ -17,8 +17,8 @@ import { QuickOpenTrigger } from "~/components/QuickOpen";
 import { useSplitDrag } from "~/lib/useSplitDrag";
 import { deckIndexForOffset, deckSlideTarget, offsetForDeckIndex } from "~/lib/slide-cursor";
 import { docFileKey, loadDocSettings, saveDocSettings } from "~/lib/doc-settings";
-import { asCriticView, hasSuggestion } from "~/lib/critic";
-import { applyChoice, modeChoice, readingView, type ModeChoice } from "~/lib/reading";
+import { asCriticView } from "~/lib/critic";
+import { applyChoice, modeChoice, type ModeChoice } from "~/lib/reading";
 import { liveThemeCss } from "~/lib/themes";
 import { resolveAssetSrc } from "~/lib/asset-urls";
 import { usePresence } from "~/lib/usePresence";
@@ -229,6 +229,8 @@ function DocumentLayout({ id, local, initialLive }: { id: string; local: boolean
     setFollowCursor,
     criticView,
     setCriticView,
+    suggests,
+    reading,
     commentActive,
     openSlideComment,
     threads,
@@ -237,7 +239,6 @@ function DocumentLayout({ id, local, initialLive }: { id: string; local: boolean
   const title = fileTitle(drive, id);
   const deck = isSlideDeck(markdown, frontmatter);
   // The Edit, Suggest, Final and Original row (reading.ts).
-  const suggests = useMemo(() => hasSuggestion(markdown), [markdown]);
   const choose = useCallback(
     (c: ModeChoice) => {
       const next = applyChoice(c);
@@ -1055,7 +1056,7 @@ function DocumentLayout({ id, local, initialLive }: { id: string; local: boolean
                 awareness={yjs.awareness}
                 mode={mode}
                 canEdit={role === "edit"}
-                reading={readingView(criticView, suggests)}
+                reading={reading}
                 live={view === "live"}
                 resolveSrc={resolveEditorSrc}
                 activeComment={activeCommentRange}

@@ -5,7 +5,7 @@
  * for this person on this file, never shared with anyone else in the room.
  * Final and Original are read-only, in every view.
  */
-import { EditorState, type Extension } from "@codemirror/state";
+import { EditorState, Transaction, type Extension } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import type { DocMode } from "~/shared/types";
 import type { CriticView } from "~/lib/critic";
@@ -32,15 +32,28 @@ export function applyChoice(c: ModeChoice): { mode?: DocMode; view: CriticView }
 }
 
 /**
- * The editor half of a reading view: read-only, with a class that hides the side
- * of each suggestion the view drops (app.css, "Final and Original"). Put it AHEAD
- * of any other `EditorView.editable` value, since that facet takes the first.
+ * Holds a buffer still. Nothing can be typed, and the filter drops every change a
+ * person makes from anywhere else too (Accept all, the outline's reorder, the
+ * helper), since each of those carries a `userEvent`. Text from outside carries
+ * none and still arrives (a collaborator through Yjs, the file on disk), so the
+ * editor never parts from its document. The user-edit tests keep that rule true.
  */
-export function readingExt(view: CriticView): Extension {
-  if (view === "suggestions") return [];
+export function frozen(): Extension {
   return [
     EditorView.editable.of(false),
     EditorState.readOnly.of(true),
-    EditorView.editorAttributes.of({ class: `critic-${view}` }),
+    EditorState.transactionFilter.of((tr) => (tr.docChanged && tr.annotation(Transaction.userEvent) !== undefined ? [] : tr)),
   ];
+}
+
+/** The editor half of a reading view: frozen, with a class that hides the side
+ *  of each suggestion the view drops (app.css, "Final and Original"). */
+export function readingExt(view: CriticView): Extension {
+  if (view === "suggestions") return [];
+  return [frozen(), EditorView.editorAttributes.of({ class: `critic-${view}` })];
+}
+
+/** What the review panels say in place of their buttons while the text is read. */
+export function readingNote(view: CriticView): string {
+  return `${view === "final" ? "Final" : "Original"} is read-only. Press Edit or Suggest to accept, reject, comment or reply.`;
 }

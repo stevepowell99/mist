@@ -3,7 +3,7 @@ import { Compartment, EditorState, Transaction } from "@codemirror/state";
 import { EditorView, keymap, highlightActiveLine, highlightActiveLineGutter, lineNumbers } from "@codemirror/view";
 import { remember, remembered, rememberedNumber } from "~/lib/remembered";
 import { CRITIC_VIEWS, hasSuggestion, type CriticView } from "~/lib/critic";
-import { applyChoice, modeChoice, readingExt, readingView, type ModeChoice } from "~/lib/reading";
+import { applyChoice, frozen, modeChoice, readingExt, readingView, type ModeChoice } from "~/lib/reading";
 import { useSplitDrag } from "~/lib/useSplitDrag";
 import SplitGutter from "~/components/SplitGutter";
 import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
@@ -154,7 +154,7 @@ export default function PlainEditor({
   /** The file has moved under us and the buffer is frozen. Read by the toolbar
    *  and the comment action, which must not re-subscribe when it changes. */
   const conflicted = useRef(false);
-  /** Holds the editable flag, so a conflict can freeze the buffer in place. */
+  /** Holds the conflict's freeze (`frozen`), so a conflict holds the buffer in place. */
   const editable = useRef(new Compartment());
   const [note, setNote] = useState<string | null>(null);
   /** The comment being typed: the range it is about, and where to float the box. */
@@ -218,8 +218,7 @@ export default function PlainEditor({
     },
     [fileId],
   );
-  /** Final or Original freezes the buffer, like a conflict, but by its own
-   *  compartment, set ahead of the conflict's (`readingExt`). */
+  /** Final or Original freezes the buffer, like a conflict, by its own compartment. */
   const readingComp = useRef(new Compartment());
   /** So the outline can move the cursor and the live layer can be reconfigured. */
   const [editorView, setEditorView] = useState<EditorView | null>(null);
@@ -327,7 +326,8 @@ export default function PlainEditor({
   useEffect(() => {
     const onComment = () => {
       const v = view.current;
-      if (!v || conflicted.current) return;
+      // Frozen by a conflict, or by Final or Original: nothing to write a comment into.
+      if (!v || v.state.readOnly) return;
       const { from, to } = v.state.selection.main;
       const c = v.coordsAtPos(to) ?? v.coordsAtPos(from);
       setCommentAt({ from, to, selected: v.state.sliceDoc(from, to), x: c?.left ?? 0, y: c?.bottom ?? 0 });
@@ -340,7 +340,7 @@ export default function PlainEditor({
     const v = view.current;
     const at = commentAt;
     setCommentAt(null);
-    if (!v || !at || conflicted.current) return;
+    if (!v || !at || v.state.readOnly) return;
     // The file can move while the box is open; if the words are no longer where
     // they were, comment at the cursor rather than on the wrong text.
     let { from, to } = at;
@@ -630,7 +630,7 @@ export default function PlainEditor({
       // saved only builds up work that will have to be merged by hand later, and
       // the copy written below means nothing typed so far is at risk.
       view.current?.dispatch({
-        effects: editable.current.reconfigure(EditorView.editable.of(false)),
+        effects: editable.current.reconfigure(frozen()),
       });
       const saved = await sync.saveRecovery();
       if (saved) setNote(`${why} Your version is safe in "${saved}".`);
@@ -672,7 +672,7 @@ export default function PlainEditor({
               lang: langRef.current,
             }),
             readingComp.current.of(readingExt(readingRef.current)),
-            editable.current.of(EditorView.editable.of(true)),
+            editable.current.of([]),
             // The document typeset where you type it. Marks stay in the text and
             // are hidden by decorations, so nothing about the file changes. It
             // is only on for the Live view: built unconditionally, a remembered
@@ -769,7 +769,7 @@ export default function PlainEditor({
     await sync.takeDisk();
     conflicted.current = false;
     view.current?.dispatch({
-      effects: editable.current.reconfigure(EditorView.editable.of(true)),
+      effects: editable.current.reconfigure([]),
     });
     setNote(saved ? `Loaded the file from disk. Your version is safe in "${saved}".` : "Loaded the file from disk.");
   }, [sync]);
@@ -953,7 +953,7 @@ export default function PlainEditor({
         )}
         {reviewOpen && (
           <div className="min-h-0 w-72 shrink-0">
-            <PlainReview view={editorView} text={text} onClose={() => setReviewOpen(false)} />
+            <PlainReview view={editorView} text={text} reading={reading} onClose={() => setReviewOpen(false)} />
           </div>
         )}
       </div>

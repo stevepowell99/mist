@@ -50,7 +50,7 @@ const SLASH_COMMANDS: Completion[] = [
     type: "keyword",
     boost: 100,
     apply: (view, _completion, from, to) => {
-      view.dispatch({ changes: { from, to, insert: "" } });
+      view.dispatch({ changes: { from, to, insert: "" }, userEvent: "input.complete" });
       if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent("mist-toggle-library"));
     },
   },

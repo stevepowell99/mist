@@ -1,7 +1,8 @@
 import { useMemo } from "react";
 import type { EditorView } from "@codemirror/view";
 import { listSuggestions, resolveAtCursor } from "~/lib/cm-suggestion-actions";
-import { criticSpans } from "~/lib/critic";
+import { criticSpans, type CriticView } from "~/lib/critic";
+import { readingNote } from "~/lib/reading";
 import { revealPos } from "~/lib/cm-reveal";
 import { deleteCommentAt } from "~/lib/cm-comments";
 import { trustedClick } from "~/lib/trusted-click";
@@ -24,12 +25,17 @@ import { trustedClick } from "~/lib/trusted-click";
 export default function PlainReview({
   view,
   text,
+  reading,
   onClose,
 }: {
   view: EditorView | null;
   text: string;
+  /** The reading view in force: under Final or Original the list reads, with
+   *  no accept, reject or delete. */
+  reading: CriticView;
   onClose: () => void;
 }) {
+  const readOnly = reading !== "suggestions";
   const edits = useMemo(() => listSuggestions(text), [text]);
   const comments = useMemo(
     () =>
@@ -87,6 +93,8 @@ export default function PlainReview({
         </button>
       </div>
 
+      {readOnly && <p className="border-b border-border px-3 py-2 text-xs text-muted">{readingNote(reading)}</p>}
+
       {nothing && (
         <p className="px-3 py-4 text-xs text-muted">
           No suggestions or comments. Switch the mode to Suggesting and your edits become
@@ -111,7 +119,7 @@ export default function PlainReview({
               <span className="mt-1 block break-words text-xs text-muted">{e.commentText}</span>
             )}
           </button>
-          <div className="mt-1 flex gap-2">
+          {!readOnly && <div className="mt-1 flex gap-2">
             <button
               type="button"
               onClick={trustedClick(() => resolve(e.from, true))}
@@ -126,7 +134,7 @@ export default function PlainReview({
             >
               Reject
             </button>
-          </div>
+          </div>}
         </div>
       ))}
 
@@ -139,13 +147,13 @@ export default function PlainReview({
           >
             {c.body}
           </button>
-          <button
+          {!readOnly && <button
             type="button"
             onClick={() => drop(c.from)}
             className="mt-1 cursor-pointer text-xs uppercase tracking-wider text-muted hover:text-ink"
           >
             Delete
-          </button>
+          </button>}
         </div>
       ))}
     </div>

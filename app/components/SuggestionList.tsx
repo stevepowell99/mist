@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef } from "react";
 import { revealPos } from "~/lib/cm-reveal";
 import { useDocument } from "~/lib/DocumentContext";
 import { trustedClick } from "~/lib/trusted-click";
+import { readingNote } from "~/lib/reading";
 import { listSuggestions, resolveAtCursor, resolveAll, type SuggestionItem } from "~/lib/cm-suggestion-actions";
 
 /**
@@ -24,7 +25,8 @@ function truncate(text: string, max = 120): string {
 }
 
 export default function SuggestionList() {
-  const { view, markdown, mode, role, cursorOffset, threads, resolveThread } = useDocument();
+  const { view, markdown, mode, role, cursorOffset, threads, resolveThread, reading } = useDocument();
+  const readOnly = reading !== "suggestions";
   const items = useMemo(() => listSuggestions(markdown), [markdown]);
 
   // Accept or reject, then clear up after it: the comment the reviewer wrote
@@ -100,15 +102,18 @@ export default function SuggestionList() {
         <span className="text-sm uppercase tracking-wider text-muted">
           Edits ({items.length})
         </span>
-        <div className="flex gap-1">
-          <button onClick={trustedClick(() => all(true))} className={`${btn} text-muted`}>
-            Accept all
-          </button>
-          <button onClick={trustedClick(() => all(false))} className={`${btn} text-muted`}>
-            Reject all
-          </button>
-        </div>
+        {!readOnly && (
+          <div className="flex gap-1">
+            <button onClick={trustedClick(() => all(true))} className={`${btn} text-muted`}>
+              Accept all
+            </button>
+            <button onClick={trustedClick(() => all(false))} className={`${btn} text-muted`}>
+              Reject all
+            </button>
+          </div>
+        )}
       </div>
+      {readOnly && <p className="px-3 pb-2 text-sm text-muted">{readingNote(reading)}</p>}
 
       {items.map((item, i) => (
         <SuggestionCard
@@ -116,7 +121,7 @@ export default function SuggestionList() {
           item={item}
           active={cursorOffset >= item.from && cursorOffset <= item.to}
           onJump={jump}
-          onResolve={(it, accept) => resolve(it, accept, i)}
+          onResolve={readOnly ? null : (it, accept) => resolve(it, accept, i)}
         />
       ))}
     </div>
@@ -132,7 +137,8 @@ function SuggestionCard({
   item: SuggestionItem;
   active: boolean;
   onJump: (item: SuggestionItem) => void;
-  onResolve: (item: SuggestionItem, accept: boolean) => void;
+  /** Null while the text is read as Final or Original. */
+  onResolve: ((item: SuggestionItem, accept: boolean) => void) | null;
 }) {
   const ref = useRef<HTMLDivElement>(null);
 
@@ -160,7 +166,7 @@ function SuggestionCard({
           {truncate(item.commentText, 240)}
         </p>
       )}
-      <div className="mt-2 flex border border-border" onClick={(e) => e.stopPropagation()}>
+      {onResolve && <div className="mt-2 flex border border-border" onClick={(e) => e.stopPropagation()}>
         <button
           onClick={trustedClick(() => onResolve(item, true))}
           className="flex-1 cursor-pointer px-2.5 py-1.5 text-sm uppercase tracking-wider text-green-600 transition-colors hover:bg-border"
@@ -173,7 +179,7 @@ function SuggestionCard({
         >
           Reject
         </button>
-      </div>
+      </div>}
     </div>
   );
 }

@@ -25,6 +25,8 @@ interface ThreadPanelProps {
   onDelete: (threadId: string) => void;
   /** Increments when the editor toolbar asks to reply here; opens the input. */
   openReplyNonce?: number;
+  /** Final or Original: the thread reads, with no reply, resolve or delete. */
+  readOnly?: boolean;
 }
 
 export default function ThreadPanel({
@@ -35,6 +37,7 @@ export default function ThreadPanel({
   onResolve,
   onDelete,
   openReplyNonce,
+  readOnly = false,
 }: ThreadPanelProps) {
   const [replyText, setReplyText] = useState("");
   const [showReplyInput, setShowReplyInput] = useState(false);
@@ -125,7 +128,7 @@ export default function ThreadPanel({
       )}
 
       {/* Reply input */}
-      {showReplyInput && (
+      {showReplyInput && !readOnly && (
         <div className="mt-2" onClick={(e) => e.stopPropagation()}>
           <input
             ref={inputRef}
@@ -140,7 +143,7 @@ export default function ThreadPanel({
       )}
 
       {/* Actions */}
-      <div className="mt-2 flex border border-border" onClick={(e) => e.stopPropagation()}>
+      {!readOnly && <div className="mt-2 flex border border-border" onClick={(e) => e.stopPropagation()}>
         <button
           onClick={() => setShowReplyInput(true)}
           className="flex-1 cursor-pointer px-2.5 py-1.5 text-sm font-medium uppercase tracking-wider text-ink transition-colors hover:bg-border"
@@ -159,7 +162,7 @@ export default function ThreadPanel({
         >
           Delete
         </button>
-      </div>
+      </div>}
     </div>
   );
 }

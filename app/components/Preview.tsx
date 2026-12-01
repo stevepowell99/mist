@@ -4,13 +4,10 @@ import { runMermaid } from "~/lib/mermaid";
 import { POS_ANCHOR_CSS } from "~/lib/source-anchors";
 import { renderDocumentHtml } from "~/lib/render-document";
 import { themeCss } from "~/lib/themes";
-import { hasSuggestion } from "~/lib/critic";
-import { readingView } from "~/lib/reading";
 
 
 export default function Preview() {
-  const { markdown, drive, bibLib, assetToken, frontmatter, criticView } = useDocument();
-  const suggests = useMemo(() => hasSuggestion(markdown), [markdown]);
+  const { markdown, drive, bibLib, assetToken, frontmatter, reading } = useDocument();
   const containerRef = useRef<HTMLDivElement>(null);
 
   // The same theme CSS the deck iframe injects, so a themed document reads the
@@ -33,9 +30,9 @@ export default function Preview() {
       driveToken: drive ? assetToken ?? "" : "",
       bibLib,
       // Split's page follows the row's Final or Original, like the editor.
-      critic: readingView(criticView, suggests),
+      critic: reading,
     });
-  }, [mounted, markdown, drive, bibLib, assetToken, criticView, suggests]);
+  }, [mounted, markdown, drive, bibLib, assetToken, reading]);
 
   // Render any mermaid code blocks into diagrams once the HTML is in the DOM.
   useEffect(() => {

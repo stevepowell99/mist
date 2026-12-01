@@ -67,6 +67,8 @@ export function createMockDocumentContext(
     setPreviewHeld: vi.fn(),
     criticView: "suggestions",
     setCriticView: vi.fn(),
+    suggests: false,
+    reading: "suggestions",
     commentActive: false,
     commentSelection: null,
     commentHighlight: null,

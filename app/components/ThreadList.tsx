@@ -1,6 +1,7 @@
 import { useState, useCallback } from "react";
 import { useDocument } from "~/lib/DocumentContext";
 import ThreadPanel from "~/components/ThreadPanel";
+import { readingNote } from "~/lib/reading";
 
 export default function ThreadList() {
   const {
@@ -14,7 +15,9 @@ export default function ThreadList() {
     openCommentInput: onNewComment,
     commentActive,
     replySignal,
+    reading,
   } = useDocument();
+  const readOnly = reading !== "suggestions";
 
   const [showResolved, setShowResolved] = useState(false);
 
@@ -39,7 +42,7 @@ export default function ThreadList() {
         <span className="text-sm uppercase tracking-wider text-muted">
           Comments ({openThreads.length})
         </span>
-        <button
+        {!readOnly && <button
           onClick={onNewComment}
           disabled={commentActive}
           className={`px-2 py-0.5 text-sm font-medium uppercase tracking-wider transition-opacity ${
@@ -50,8 +53,9 @@ export default function ThreadList() {
           aria-label="New comment"
         >
           New
-        </button>
+        </button>}
       </div>
+      {readOnly && <p className="px-3 pb-2 text-sm text-muted">{readingNote(reading)}</p>}
 
       {visibleThreads.length === 0 && !showResolved && (
         <div className="px-3 py-6 text-center text-muted">
@@ -68,6 +72,7 @@ export default function ThreadList() {
             onReply={onReply}
             onResolve={onResolve}
             onDelete={onDelete}
+            readOnly={readOnly}
             openReplyNonce={replySignal?.id === thread.id ? replySignal.n : 0}
           />
         </div>

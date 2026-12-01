@@ -14,7 +14,8 @@ import { driveAssetUrl } from "~/lib/asset-urls";
 import { extractCssPaths, extractBibPaths } from "~/lib/slides-build";
 import { parseCssClasses } from "~/lib/cm-classes";
 import { parseBib, type BibLibrary } from "~/lib/citations";
-import type { CriticView } from "~/lib/critic";
+import { hasSuggestion, type CriticView } from "~/lib/critic";
+import { readingView } from "~/lib/reading";
 import DECK_BASE_CSS from "~/styles/deck-base.css?raw";
 
 // The house framework classes are always available to the `.` picker, even on a
@@ -95,6 +96,11 @@ export interface DocumentContextValue {
 
   /** How this person reads the suggestions: marked up, Final or Original. */
   criticView: CriticView;
+  /** The text holds a suggestion, so Final and Original are on offer. */
+  suggests: boolean;
+  /** The reading view in force (`readingView`): anything but "suggestions" is
+   *  read-only, and every action that would change the file refuses. */
+  reading: CriticView;
   setCriticView: (view: CriticView) => void;
 
   // Comments
@@ -289,6 +295,11 @@ export function DocumentProvider({
     activeRange,
     jumpToThread,
   } = useTextThreads({ doc: yjs.doc, view, text: markdown, user: yjs.user });
+  const suggests = useMemo(() => hasSuggestion(markdown), [markdown]);
+  const reading = readingView(criticView, suggests);
+  // Final and Original change nothing: the editor is frozen (`readingExt`), and
+  // the comment actions below refuse, since a thread lives outside the text.
+  const readOnly = reading !== "suggestions";
 
   // The comments panel tracks the editor: when the cursor lands inside a comment
   // (or its highlight), that thread becomes active, and its panel scrolls itself
@@ -651,6 +662,7 @@ export function DocumentProvider({
   );
 
   const openCommentInput = useCallback(() => {
+    if (readOnly) return;
     setCommentSlide(null);
     if (view) {
       const { from, to } = view.state.selection.main;
@@ -664,16 +676,17 @@ export function DocumentProvider({
       }
     }
     setCommentActive(true);
-  }, [view]);
+  }, [view, readOnly]);
 
   const openSlideComment = useCallback(
     (slideStart: number, label: string) => {
+      if (readOnly) return;
       setCommentSlide({ at: Y.createRelativePositionFromTypeIndex(yjs.doc.getText("body"), slideStart), label });
       setCommentSelection(null);
       setCommentHighlight(null);
       setCommentActive(true);
     },
-    [yjs.doc],
+    [yjs.doc, readOnly],
   );
 
   // The editor selection toolbar's "Comment" posts this; open the sidebar input
@@ -701,6 +714,7 @@ export function DocumentProvider({
   // Insert a comment on the captured selection (or a point at the cursor).
   const insertComment = useCallback(
     (text: string) => {
+      if (readOnly) return;
       markUserEdited();
       if (commentSlide) {
         const at = Y.createAbsolutePositionFromRelativePosition(commentSlide.at, yjs.doc);
@@ -713,7 +727,7 @@ export function DocumentProvider({
       setCommentHighlight(null);
       setCommentSlide(null);
     },
-    [createComment, commentSelection, commentSlide, yjs.doc, markUserEdited],
+    [createComment, commentSelection, commentSlide, yjs.doc, markUserEdited, readOnly],
   );
 
   // Thread-metadata edits (reply, resolve/unresolve, delete) can change only the
@@ -721,16 +735,16 @@ export function DocumentProvider({
   // signal would miss them. Mark the edit here so the save baseline freezes and
   // the change is written back.
   const addReplyEdited = useCallback(
-    (threadId: string, text: string) => { markUserEdited(); addReply(threadId, text); },
-    [addReply, markUserEdited],
+    (threadId: string, text: string) => { if (readOnly) return; markUserEdited(); addReply(threadId, text); },
+    [addReply, markUserEdited, readOnly],
   );
   const resolveThreadEdited = useCallback(
-    (threadId: string) => { markUserEdited(); resolveThread(threadId); },
-    [resolveThread, markUserEdited],
+    (threadId: string) => { if (readOnly) return; markUserEdited(); resolveThread(threadId); },
+    [resolveThread, markUserEdited, readOnly],
   );
   const deleteThreadEdited = useCallback(
-    (threadId: string) => { markUserEdited(); deleteThread(threadId); },
-    [deleteThread, markUserEdited],
+    (threadId: string) => { if (readOnly) return; markUserEdited(); deleteThread(threadId); },
+    [deleteThread, markUserEdited, readOnly],
   );
 
   // The editor toolbar's comment Resolve/Delete (selection over a comment) post
@@ -762,8 +776,8 @@ export function DocumentProvider({
     [openCommentInput],
   );
 
-  const handleResolveAtCursor = useCallback(() => { markUserEdited(); resolveAtCursor(); }, [resolveAtCursor, markUserEdited]);
-  const handleDeleteAtCursor = useCallback(() => { markUserEdited(); deleteAtCursor(); }, [deleteAtCursor, markUserEdited]);
+  const handleResolveAtCursor = useCallback(() => { if (readOnly) return; markUserEdited(); resolveAtCursor(); }, [resolveAtCursor, markUserEdited, readOnly]);
+  const handleDeleteAtCursor = useCallback(() => { if (readOnly) return; markUserEdited(); deleteAtCursor(); }, [deleteAtCursor, markUserEdited, readOnly]);
 
   // The range to tint for the active comment, derived from the live text.
   const activeCommentRange = activeRange;
@@ -809,6 +823,8 @@ export function DocumentProvider({
     setPreviewHeld,
     criticView,
     setCriticView,
+    suggests,
+    reading,
     commentActive,
     commentSelection,
     commentHighlight,

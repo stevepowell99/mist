@@ -274,7 +274,7 @@ export default function LibraryGallery() {
     (text: string) => {
       if (!view) return;
       const pos = view.state.selection.main.head;
-      view.dispatch({ changes: { from: pos, insert: text }, selection: { anchor: pos + text.length } });
+      view.dispatch({ changes: { from: pos, insert: text }, selection: { anchor: pos + text.length }, userEvent: "input.library" });
       view.focus();
       setOpen(false);
     },
