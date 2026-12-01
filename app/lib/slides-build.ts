@@ -838,6 +838,8 @@ export function buildSlidesHtml(md: string, opts: BuildSlidesOptions): string {
   const footerHtml = footer
     ? `<div class="deck-footer">${footer.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")}</div>`
     : "";
+  // A footer or slide number reserves the foot band at the bottom of every slide (deck-base.css).
+  const revealClass = footer || slideNumber !== "false" ? "reveal has-deck-foot" : "reveal";
   const deckCss = extractCssPaths(frontmatter)
     .map((p) => cssUrl(p, drive, origin, driveToken))
     .filter((u): u is string => u !== null)
@@ -855,7 +857,7 @@ ${deckCss}
 ${inlineStyles}
 </head><body>
 <div id="mist-loading"><div class="mist-spinner"></div></div>
-<div class="reveal"><div class="slides">${sections}</div>${footerHtml}</div>
+<div class="${revealClass}"><div class="slides">${sections}</div>${footerHtml}</div>
 <script>
 // Runs during parse, before the blocking reveal.js download, so the raw slide
 // markup never paints. The waiter overlay is opaque by default (CSS), covering

@@ -505,4 +505,18 @@ html.reveal-print .reveal .slides section:not(.stack) { padding: 1.2em 1.8em !im
    at the 1280-wide stage is ~4.8% of the width when the slide is width-fitted;
    the -8px cancels the pill's own left padding so the footer TEXT aligns. */
 .reveal .deck-footer { position: fixed; bottom: 8px; left: calc(4.8% - 8px); z-index: 31; font-size: 13px; font-weight: 600; color: #1b1b3a; background: rgba(255,255,255,0.7); padding: 3px 8px; border-radius: 4px; max-width: 60vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; pointer-events: none; }
+/* The foot band. The footer and slide number are fixed 8px from the bottom of the
+   window or page and do not scale with the slide; at full size and in print their
+   tops sit about 14px inside it. A deck with either (.has-deck-foot on .reveal, set
+   by buildSlidesHtml) adds a band of --foot-band (22px) to every slide's bottom
+   padding, so the content box ends a full slide margin above them and
+   .align-bottom and .align-middle content stops there. The second selector beats
+   the print padding rule above. Padding, not a border or a shorter slide: those
+   also move the overflow clip and the box .place coordinates measure from, so an
+   overfull slide was cut through a line of text across the whole width (seen on
+   two slides of an Instats deck) and every pinned box moved up. An overfull
+   top-aligned slide still runs into its bottom margin, as in a deck without a
+   footer; trimming it is the fix. A deck with neither keeps its padding. */
+.reveal.has-deck-foot .slides section:not(.stack),
+html.reveal-print .reveal.has-deck-foot .slides section:not(.stack) { padding-bottom: calc(1.2em + var(--foot-band, 22px)) !important; }
 .reveal .references-slide { text-align: left; }
