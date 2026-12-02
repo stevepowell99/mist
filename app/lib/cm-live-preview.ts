@@ -1175,7 +1175,8 @@ export function showHere(view: EditorView, range: Shown, at: number, head = at):
  * here, which shows its markdown in place (`showHere`), or Edit in Split View
  * (`openAt`). At the pointer, as a context menu is; a click elsewhere, a key,
  * a scroll or an edit closes it. Where the text cannot be edited (Final or
- * Original), the click goes straight to Split as before.
+ * Original) the click does nothing: a click never opens Split by itself
+ * (Steve, 2 December 2026).
  */
 const editMenus = new WeakMap<EditorView, () => void>();
 
@@ -1185,10 +1186,7 @@ function closeEditMenu(view: EditorView) {
 
 function offerEdit(view: EditorView, e: MouseEvent, range: Shown, at: number): void {
   closeEditMenu(view);
-  if (!view.state.facet(EditorView.editable)) {
-    openAt(view, at);
-    return;
-  }
+  if (!view.state.facet(EditorView.editable)) return;
   const menu = document.createElement("div");
   menu.className = "cm-sel-toolbar cm-lp-editmenu";
   menu.setAttribute("role", "menu");

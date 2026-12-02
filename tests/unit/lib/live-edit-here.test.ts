@@ -4,6 +4,7 @@ import { EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { livePreview, showHere, shownSource } from "~/lib/cm-live-preview";
+import { readingExt } from "~/lib/reading";
 
 /**
  * A click on a drawn component offers Edit here or Edit in Split View (Steve,
@@ -97,6 +98,25 @@ describe("the menu a click on a drawn component offers", () => {
     expect(view.dom.querySelector(".cm-lp-table")).toBeNull();
     const head = view.state.selection.main.head;
     expect(head >= tableFrom && head <= tableTo).toBe(true);
+  });
+
+  it("does nothing in Final or Original, and never opens Split by itself", async () => {
+    for (const reading of ["final", "original"] as const) {
+      const opened: number[] = [];
+      const parent = document.createElement("div");
+      document.body.append(parent);
+      const view = new EditorView({
+        state: EditorState.create({
+          doc: table,
+          extensions: [markdown({ base: markdownLanguage }), livePreview({ openSource: (pos) => opened.push(pos) }), readingExt(reading)],
+        }),
+        parent,
+      });
+      views.push(view);
+      press(await drawn(view, ".cm-lp-table td"));
+      expect(view.dom.querySelector(".cm-lp-editmenu")).toBeNull();
+      expect(opened).toEqual([]);
+    }
   });
 
   it("closes on a click elsewhere", async () => {
