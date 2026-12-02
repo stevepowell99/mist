@@ -1,5 +1,14 @@
 import { describe, it, expect } from "vitest";
-import { asCriticView, hasSuggestion, renderCriticHtml, renderCriticView, stripCritic } from "~/lib/critic";
+import {
+  asCriticView,
+  criticCloserLength,
+  criticSpanAt,
+  criticSpans,
+  hasSuggestion,
+  renderCriticHtml,
+  renderCriticView,
+  stripCritic,
+} from "~/lib/critic";
 import { listSuggestions } from "~/lib/cm-suggestion-actions";
 
 describe("renderCriticHtml", () => {
@@ -43,6 +52,26 @@ describe("stripCritic", () => {
     const text = "p {++A++} q {--D--} r {~~O~>N~~} s {==H==} t {>>C<<} u";
     expect(stripCritic(text, "final")).toBe("p A q  r N s H t  u");
     expect(stripCritic(text, "original")).toBe("p  q D r O s H t  u");
+  });
+});
+
+describe("criticSpanAt and criticCloserLength", () => {
+  it("reads the span criticSpans finds, from its own start only", () => {
+    const text = "x {~~a~>b~~} y {++c++}";
+    expect(criticSpanAt(text, 2)).toEqual(criticSpans(text)[0]);
+    expect(criticSpanAt(text, 15, 100)).toEqual(criticSpans(text, 100)[1]);
+    expect(criticSpanAt(text, 0)).toBeNull();
+    expect(criticSpanAt(text, 3)).toBeNull();
+  });
+
+  it("finds nothing for an opener that does not close in the text", () => {
+    expect(criticSpanAt("a {~~b~>c", 2)).toBeNull();
+  });
+
+  it("measures closers and the separator", () => {
+    expect(["++}", "--}", "~~}", "==}", "<<}", "~>", "~~", "+}"].map((d) => criticCloserLength(d, 0))).toEqual([
+      3, 3, 3, 3, 3, 2, 0, 0,
+    ]);
   });
 });
 

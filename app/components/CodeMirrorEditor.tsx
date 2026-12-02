@@ -9,7 +9,7 @@ import { mistFolds } from "~/lib/cm-folding";
 import { autocompletion, closeBrackets, closeBracketsKeymap, completionKeymap } from "@codemirror/autocomplete";
 import { gotoLine, searchKeymap } from "@codemirror/search";
 import { selectionHelpers } from "~/lib/cm-selection";
-import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
+import { editorMarkdown } from "~/lib/cm-markdown";
 import { yCollab, yUndoManagerKeymap } from "y-codemirror.next";
 import { criticMarkup } from "~/lib/cm-criticmarkup";
 import { selectionToolbar } from "~/lib/cm-selection-toolbar";
@@ -285,9 +285,8 @@ export default function CodeMirrorEditor({
           indentWithTab,
         ]),
         wrapKeymap,
-        // GFM base (not plain CommonMark) so tables and `~~strikethrough~~`
-        // parse; live preview reads the same tree.
-        markdown({ base: markdownLanguage }),
+        // GFM with CriticMarkup spans as nodes; live preview reads the same tree.
+        editorMarkdown(),
         EditorView.lineWrapping,
         langCompRef.current!.of(spellcheckExt(langRef.current)),
         bibField.init(() => bibRef.current),

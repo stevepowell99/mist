@@ -123,6 +123,7 @@ Reuse these; never re-inline or redefine them.
 ### Editor and preview (technical-architecture, "Editor and preview")
 
 - **The editor is CodeMirror 6 over a single `Y.Text` of raw markdown**; CriticMarkup is literal text styled by decorations. Do not reintroduce marks or a node model.
+- **Both editors, and any pure function or test standing in for them, parse with `editorMarkdown` / `editorParser` (`app/lib/cm-markdown.ts`)**, where each CriticMarkup span is a node of its own; a bare `markdown({ base: markdownLanguage })` reads a substitution's `~~` as strikethrough.
 - **`Preview` never passes a fresh object to `dangerouslySetInnerHTML`**: memoise it, or every render wipes mermaid and anything else injected after render.
 - **A view-wide class on the editor goes through `EditorView.editorAttributes`** (`attrsCompRef` in `CodeMirrorEditor.tsx`), never `view.dom.classList`, which CodeMirror rewrites on focus.
 - **Every edit a person makes carries a `userEvent`; text from outside carries none, or `Transaction.remote`.** The room's save baseline (`onUserEdit`) and the Final/Original freeze (`frozen` in `app/lib/reading.ts`) both tell the two apart that way; `tests/unit/lib/user-edits.test.ts` scans every dispatch.

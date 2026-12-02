@@ -7,7 +7,7 @@ import { applyChoice, frozen, modeChoice, readingExt, readingView, type ModeChoi
 import { useSplitDrag } from "~/lib/useSplitDrag";
 import SplitGutter from "~/components/SplitGutter";
 import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
-import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
+import { editorMarkdown } from "~/lib/cm-markdown";
 import { gotoLine, searchKeymap } from "@codemirror/search";
 import { selectionHelpers } from "~/lib/cm-selection";
 import { bracketMatching, codeFolding, foldGutter, foldKeymap } from "@codemirror/language";
@@ -693,7 +693,7 @@ export default function PlainEditor({
             selectionHelpers,
             highlightActiveLine(),
             highlightActiveLineGutter(),
-            markdown({ base: markdownLanguage, codeLanguages: [] }),
+            editorMarkdown({ codeLanguages: [] }),
             markdownLineStyle,
             EditorView.lineWrapping,
             // Browser spellcheck, in the document's own language if it names one.

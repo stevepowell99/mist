@@ -24,7 +24,7 @@ import {
 } from "@codemirror/state";
 import { syntaxTree, HighlightStyle, syntaxHighlighting } from "@codemirror/language";
 import { hasNextSnippetField, hasPrevSnippetField } from "@codemirror/autocomplete";
-import { markdownLanguage } from "@codemirror/lang-markdown";
+import { editorParser } from "./cm-markdown";
 import { tags } from "@lezer/highlight";
 import type { SyntaxNode, SyntaxNodeRef, Tree } from "@lezer/common";
 import { MERMAID_START, runMermaid } from "./mermaid";
@@ -167,7 +167,9 @@ function bareLabel(link: SyntaxNode, ctx: Ctx): boolean {
 
 /** Does the inline node [a, b] cut across a CriticMarkup span's edge? Then its
  *  marks stay, since hiding half of a construct the two grammars read
- *  differently would hide the wrong characters. */
+ *  differently would hide the wrong characters. Within a paragraph the parse
+ *  keeps each span whole (`cm-markdown.ts`), so only a span that crosses
+ *  paragraphs can be cut. */
 function crossesCritic(ctx: Ctx, a: number, b: number): boolean {
   return ctx.critic.some((s) => (a < s.from && b > s.from && b < s.to) || (a > s.from && a < s.to && b > s.to));
 }
@@ -526,7 +528,7 @@ export function hideRanges(
   text: string,
   opts: { bib?: BibLibrary | null; inlineComments?: boolean; shown?: Shown | null } = {},
 ): HideRange[] {
-  const tree = markdownLanguage.parser.parse(text);
+  const tree = editorParser.parse(text);
   return collect(tree, textCtx(text, !opts.inlineComments, opts.bib ?? null, opts.shown ?? null), 0, text.length);
 }
 

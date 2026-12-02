@@ -27,7 +27,11 @@ export interface CriticSpan {
 const SPAN_RE =
   /\{\+\+([\s\S]*?)\+\+\}|\{--([\s\S]*?)--\}|\{~~([\s\S]*?)~>([\s\S]*?)~~\}|\{==([\s\S]*?)==\}|\{>>([\s\S]*?)<<\}/g;
 
+/** The same matcher, anchored: a span that starts exactly at `lastIndex`. */
+const SPAN_AT_RE = new RegExp(SPAN_RE.source, "y");
+
 const OPENERS = ["{++", "{--", "{~~", "{==", "{>>"];
+const CLOSERS = ["++}", "--}", "~~}", "==}", "<<}"];
 
 /** Whether `text` has a CriticMarkup opener at `i`. Such a `{` never opens a
  *  Pandoc attribute, whether or not its span is closed yet. */
@@ -35,37 +39,45 @@ export function isCriticOpenerAt(text: string, i: number): boolean {
   return OPENERS.includes(text.slice(i, i + 3));
 }
 
+/** The length of the CriticMarkup closer, or substitution separator `~>`, at
+ *  `i` in `text`, or 0 where there is neither. */
+export function criticCloserLength(text: string, i: number): number {
+  if (CLOSERS.includes(text.slice(i, i + 3))) return 3;
+  return text.startsWith("~>", i) ? 2 : 0;
+}
+
+/** The span a match of `SPAN_RE` stands for, offset by `base`. */
+function spanOf(m: RegExpExecArray, base: number): CriticSpan {
+  const from = base + m.index;
+  const to = from + m[0].length;
+  const contentFrom = from + 3;
+  if (m[1] !== undefined) return { type: "addition", from, to, contentFrom, contentTo: to - 3 };
+  if (m[2] !== undefined) return { type: "deletion", from, to, contentFrom, contentTo: to - 3 };
+  if (m[3] !== undefined) {
+    // substitution: {~~ old ~> new ~~}
+    const sepFrom = contentFrom + m[3].length;
+    return { type: "substitution", from, to, contentFrom, contentTo: to - 3, sep: { from: sepFrom, to: sepFrom + 2 } };
+  }
+  if (m[5] !== undefined) return { type: "highlight", from, to, contentFrom, contentTo: to - 3 };
+  return { type: "comment", from, to, contentFrom, contentTo: to - 3 };
+}
+
 /** All CriticMarkup spans in `text`, in document order, offset by `base`. */
 export function criticSpans(text: string, base = 0): CriticSpan[] {
   const spans: CriticSpan[] = [];
   SPAN_RE.lastIndex = 0;
   let m: RegExpExecArray | null;
-  while ((m = SPAN_RE.exec(text))) {
-    const from = base + m.index;
-    const to = from + m[0].length;
-    const contentFrom = from + 3;
-    if (m[1] !== undefined) {
-      spans.push({ type: "addition", from, to, contentFrom, contentTo: to - 3 });
-    } else if (m[2] !== undefined) {
-      spans.push({ type: "deletion", from, to, contentFrom, contentTo: to - 3 });
-    } else if (m[3] !== undefined) {
-      // substitution: {~~ old ~> new ~~}
-      const sepFrom = contentFrom + m[3].length;
-      spans.push({
-        type: "substitution",
-        from,
-        to,
-        contentFrom,
-        contentTo: to - 3,
-        sep: { from: sepFrom, to: sepFrom + 2 },
-      });
-    } else if (m[5] !== undefined) {
-      spans.push({ type: "highlight", from, to, contentFrom, contentTo: to - 3 });
-    } else {
-      spans.push({ type: "comment", from, to, contentFrom, contentTo: to - 3 });
-    }
-  }
+  while ((m = SPAN_RE.exec(text))) spans.push(spanOf(m, base));
   return spans;
+}
+
+/** The span that opens at `i` in `text` and closes within it, or null; offset
+ *  by `base`. The editor's markdown parse reads each paragraph's spans this way
+ *  (`cm-critic-parse.ts`). */
+export function criticSpanAt(text: string, i: number, base = 0): CriticSpan | null {
+  SPAN_AT_RE.lastIndex = i;
+  const m = SPAN_AT_RE.exec(text);
+  return m ? spanOf(m, base) : null;
 }
 
 /** The span whose inner content contains `pos` (boundaries inclusive), or null. */
