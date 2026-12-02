@@ -14,14 +14,26 @@ Worth checking, in this order:
   explain a steady burn exactly like this one.
 - Whether anything under `node_modules` is being watched.
 
-2026-12-02: the production build burns too, and harder. `vite preview --port 5173` (pid 36640,
-under `dev-local.mjs --built`, started by the hub's `run-hidden.vbs` at 17:14 on 1 December) had
-used 63,813 CPU-seconds by 08:45 next morning, about 1.1 cores sustained over 15.5 hours, and
-measured 1.14 cores in a 3-second sample. `vite preview` serves a built folder and should not be
-watching files, so the watcher suspects above are unlikely to be the whole story: look at what `dev-local.mjs` and the preview server
-do on a timer. With the machine at 90–100% CPU, Whippet took 45 seconds to restart instead of
-about 4.
+## The local gmist (preview) did it too, 1-2 December 2026
 
-`devstop` (pwsh) lists local dev servers with their age and CPU burn, and a SessionStart
-hook in the hub reports any that have been running more than eight hours, so a repeat will
-be visible rather than found by touch.
+- `vite preview --port 5173` under the GmistLocal task, started 17:14 on 1 December, had used
+  63,813 CPU-seconds by 08:45 next morning: about 1.1 cores for 15.5 hours, nearly all on its
+  main JS thread, without any client connected. The machine sat at 90-100% CPU and Whippet took
+  45 seconds to restart instead of about 4.
+- Found while tracing it: in preview, React Router's plugin still ran (preview resolves as
+  command "serve"). It started a hidden child dev server whose chokidar watched the whole repo,
+  2,268 files, dropping `server.watch.ignored` (so `logs/`, `build/`, `build-local/`,
+  `coverage/` and `_tmp/` were all watched), plus its own config watcher (238 files): 2,505
+  `fs.watch` handles in all. Every build, test run and log write in the repo cost the
+  always-on preview work. `vite.config.ts` now gives preview the Cloudflare plugin alone.
+- Not reproduced: a fresh preview, old config, with a document open, sat at 0.00-0.02 of a
+  core for four minutes. So the trigger for the 15-hour spin is unknown; repo churn through
+  those watchers is the likeliest, unproven.
+- Next time one spins, profile it before stopping it. The Cloudflare plugin holds 9229, so
+  `process._debugProcess` cannot open Node's inspector; start the preview with
+  `--inspect=127.0.0.1:9339` instead (`_tmp/real-use.mjs` did this, untracked).
+- The hub's SessionStart hook (`bin\dev-servers.ps1 -Reap`) now stops any tree over 8 hours
+  old averaging a quarter of a core, and never reaps the GmistLocal tree for being idle, so a
+  repeat is stopped at the first session start after its eighth hour.
+
+`devstop` (pwsh) lists local dev servers with their age and CPU burn.
