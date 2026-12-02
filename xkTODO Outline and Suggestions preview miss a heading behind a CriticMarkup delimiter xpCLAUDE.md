@@ -11,4 +11,6 @@ Found 2 December 2026, fixing the editor's side of the same fault (commit "Final
 - Change the two together: the scroll sync pairs the outline's headings with the preview's (comment in `extractOutlineFromText`)
 - Fix direction: `renderCriticHtml` closes and reopens a span at each block boundary, with the opener moved behind the block's lead (`criticLead`); the outline looks past the same lead
   - `toggleHiddenText` and `moveSection` edit the heading line by its text, so check them with a lead in front
-- Other line-start heading regexes, unchecked against a lead: `cm-comments.ts:183`, `cm-live-preview.ts` slide parts (`inPara`), `source-anchors.ts`, `word-count.ts`
+- Other line-start heading regexes, unchecked against a lead: `cm-comments.ts:183`, `cm-live-preview.ts` slide parts (`inPara`), `source-anchors.ts`, `word-count.ts`, `slide-cursor.ts` (`incrementalFragmentCount` and below)
+  - `slides-build.ts` is safe: it reads `stripCritic` text, without any delimiter left
+- Root fix rather than another regex each: one shared reading of where a block starts behind a lead, or headings taken from `editorParser`, used by all of these
