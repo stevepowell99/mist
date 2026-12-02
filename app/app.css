@@ -556,9 +556,8 @@ body {
   height: auto;
 }
 
-/* Slides, parts and tables carry `preview` so the deck classes reach them; each
-   sits in the text column without the Preview pane's own padding and width. */
-.cm-lp-slide.preview,
+/* Parts and tables carry `preview` so the deck classes reach them; each sits
+   in the text column without the Preview pane's own padding and width. */
 .cm-lp-part.preview,
 .cm-lp-block.preview,
 .cm-lp-refs.preview {
@@ -570,12 +569,11 @@ body {
 .cm-lp-refs {
   white-space: normal;
 }
-/* A slide or a document's part (a card, a panel, columns, an inline SVG) is
-   drawn on the reader's page: the theme's page colours where the editor has
-   them, else the house page, light with dark ink. The grammar's pale fills
-   set dark ink for themselves only through `--text`, so on the editor's dark
-   paper their words would be near-white on a pale tint. */
-.cm-lp-slide.preview,
+/* A document's part (a card, a panel, columns, an inline SVG) is drawn on the
+   reader's page: the theme's page colours where the editor has them, else the
+   house page, light with dark ink. The grammar's pale fills set dark ink for
+   themselves only through `--text`, so on the editor's dark paper their words
+   would be near-white on a pale tint. */
 .cm-lp-part.preview {
   /* The app's colour tokens, taken from the page's ink, so the `.preview`
      rules inside (inline code, table borders) draw for this page and not for
@@ -586,14 +584,45 @@ body {
   background: var(--slide-bg, #fff);
   color: var(--ink);
 }
-/* A slide, framed as its own card so a run of slides in Live view reads as a
-   deck rather than one flowing document. */
-.cm-lp-slide.preview {
+/* A deck's slide in Live view: a card holding the slide's stage, the deck's
+   own size (DECK_SIZE), zoomed to the card's width by the widget, so the deck's
+   type, spacing and overflow show as they will on the screen. The stage is the
+   containing block for the deck's fixed-position pieces (brand, footer). */
+.cm-lp-slide {
   margin: 1.1em 0;
-  padding: 1.5em 1.75em;
+  overflow: hidden;
   border: 1px solid var(--color-border);
-  border-radius: 0.5em;
+  border-radius: 0.4em;
   box-shadow: 0 1px 4px color-mix(in srgb, var(--color-ink) 10%, transparent);
+}
+.cm-lp-slide > .reveal {
+  position: relative;
+  /* --stage-w and --stage-h: DECK_SIZE, set by the widget */
+  width: var(--stage-w);
+  height: var(--stage-h);
+  overflow: hidden;
+  contain: layout paint;
+  background: var(--slide-bg, #fff);
+  color: var(--ink);
+  line-height: normal;
+}
+.cm-lp-slide > .reveal > .slides,
+.cm-lp-slide > .reveal > .slides > section {
+  position: absolute;
+  inset: 0;
+}
+.cm-lp-slide > .reveal > .slides > section {
+  display: block;
+  overflow: hidden;
+}
+/* The deck caps an image at 72vh of reveal's window, which is the stage's
+   height; here the window is the browser's. */
+.cm-lp-slide > .reveal section img {
+  max-height: calc(0.72 * var(--stage-h));
+}
+/* A hidden slide stays in Live view so it can be edited, dimmed. */
+.cm-lp-slide-hidden {
+  opacity: 0.45;
 }
 .cm-lp-part.preview {
   margin: 0.4em 0;

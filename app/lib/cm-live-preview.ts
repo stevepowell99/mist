@@ -29,8 +29,19 @@ import { tags } from "@lezer/highlight";
 import type { SyntaxNode, SyntaxNodeRef, Tree } from "@lezer/common";
 import { MERMAID_START, runMermaid } from "./mermaid";
 import { criticSpans, markdownStart, type CriticSpan } from "./critic";
-import { CALLOUT_ALIAS, divFence, isSlideDeck, slideSpans, stripFrontmatter } from "./slides-build";
+import {
+  CALLOUT_ALIAS,
+  divFence,
+  extractFooter,
+  extractSlideNumber,
+  isSlideDeck,
+  slideSection,
+  slideSpans,
+  stripFrontmatter,
+} from "./slides-build";
 import { slideLiveHtml } from "./slide-thumb";
+import { rewriteImagesWith } from "./asset-urls";
+import { DECK_SIZE } from "~/shared/constants";
 import { anchoredBlock } from "./source-anchors";
 import { sizeTables } from "./table-size";
 import { citationSpans, convertCitations, formatReferenceList, type BibLibrary } from "./citations";
@@ -856,6 +867,17 @@ const openSourceFacet = Facet.define<(pos: number) => void, ((pos: number) => vo
   combine: (v) => v[0] ?? null,
 });
 
+/** The document's image resolver (`livePreview`'s `resolveSrc`), for the drawn
+ *  slides and parts, which the block field builds from the state alone. */
+const resolveSrcFacet = Facet.define<(src: string) => string, (src: string) => string>({
+  combine: (v) => v[0] ?? ((s) => s),
+});
+
+/** An editor dispatches this when its asset context changes (the asset token
+ *  arrives or is renewed), so the drawn slides and parts take the new image
+ *  URLs. Inline images take them at the view plugin's next rebuild. */
+export const assetsChanged = StateEffect.define<null>();
+
 /** Marks a selection Live view placed itself, which the caret rules leave be. */
 const placed = Annotation.define<boolean>();
 
@@ -1368,16 +1390,20 @@ function blockRoot(drawn: HTMLElement): HTMLElement {
  * Split at the block (a table: at the cell clicked).
  */
 class BlockWidget extends WidgetType {
+  /** The source with its images resolved (a table cell can hold one). */
+  readonly drawn: string;
   constructor(
     readonly source: string,
     readonly kind: "table" | "mermaid" | "code" | "rule",
     readonly from: number,
     readonly bib: BibLibrary | null,
+    readonly resolve: (src: string) => string,
   ) {
     super();
+    this.drawn = kind === "table" ? rewriteImagesWith(source, resolve) : source;
   }
   eq(other: BlockWidget) {
-    return other.source === this.source && other.kind === this.kind && other.bib === this.bib;
+    return other.source === this.source && other.drawn === this.drawn && other.kind === this.kind && other.bib === this.bib;
   }
   toDOM(view: EditorView) {
     const wrap = document.createElement("div");
@@ -1385,7 +1411,7 @@ class BlockWidget extends WidgetType {
     if (this.kind === "table") {
       // The house render, so a cell's spans, icons and suggestions show as they do in Preview.
       wrap.classList.add("preview");
-      wrap.innerHTML = sizeTables(slideLiveHtml(this.source, this.bib));
+      wrap.innerHTML = sizeTables(slideLiveHtml(this.source, this.bib, this.resolve));
     } else if (this.kind === "mermaid") {
       const pre = document.createElement("pre");
       const code = document.createElement("code");
@@ -1464,33 +1490,72 @@ class HiddenWidget extends WidgetType {
 }
 const hiddenBlock = Decoration.replace({ widget: new HiddenWidget(), block: true });
 
+/** What every card of a deck shares: whether the deck keeps a foot band (it
+ *  has a footer or slide numbers) and the footer's words. */
+interface DeckFrame {
+  foot: boolean;
+  footer: string;
+}
+
+function deckFrame(text: string): DeckFrame {
+  const fm = stripFrontmatter(text).frontmatter;
+  const footer = extractFooter(fm);
+  return { foot: !!footer || extractSlideNumber(fm) !== "false", footer };
+}
+
+/** The scale the last deck card was drawn at, so a new card starts near its
+ *  real size rather than jumping to it once its width is known. */
+let lastStageZoom = 0.6;
+const stageObservers = new WeakMap<HTMLElement, ResizeObserver>();
+
 /**
  * A whole slide, or a part of a document (a fenced div, a raw HTML or SVG
- * block), rendered in the house grammar as global CSS the way the library
- * gallery and the presenter rail already render one (no reveal iframe needed):
- * a `.preview` box in place of the source, via `slideLiveHtml`, the variant of
- * that render carrying `data-pos` anchors (for `slideClickPos` below) and
- * CriticMarkup rendered rather than left as literal braces. A slide is framed
- * as a card; a part sits in the page. A click opens Split at the block clicked.
+ * block), rendered in the house grammar as global CSS, with no reveal iframe:
+ * via `slideLiveHtml`, the variant of that render carrying `data-pos` anchors
+ * (for `slideClickPos` below), CriticMarkup rendered rather than left as
+ * literal braces, and images through the document's asset proxy.
+ *
+ * A part is a `.preview` box in the page. A slide is drawn as the deck draws
+ * it: a section on a `.reveal` stage of the deck's own size (`DECK_SIZE`),
+ * with the heading's classes and background (`slideSection`) and the deck's
+ * foot band and footer, so deck-base.css and the deck's theme style it with
+ * the rules they give the deck; the stage is then zoomed to the card's width.
+ * Fragments all show, and the slide number is the deck's alone. A click opens
+ * Split at the block clicked.
  */
 class SlideWidget extends WidgetType {
+  /** The source with its images resolved: what the drawing depends on. */
+  readonly drawn: string;
+  readonly section: ReturnType<typeof slideSection> | null;
   constructor(
     readonly source: string,
     readonly from: number,
     readonly bib: BibLibrary | null,
-    readonly part = false,
+    readonly resolve: (src: string) => string,
+    readonly frame: DeckFrame | null,
   ) {
     super();
+    this.drawn = rewriteImagesWith(source, resolve);
+    this.section = frame ? slideSection(source, resolve) : null;
   }
   eq(other: SlideWidget) {
-    return other.source === this.source && other.bib === this.bib && other.part === this.part;
+    return (
+      other.source === this.source &&
+      other.drawn === this.drawn &&
+      other.bib === this.bib &&
+      JSON.stringify(other.section) === JSON.stringify(this.section) &&
+      other.frame?.foot === this.frame?.foot &&
+      other.frame?.footer === this.frame?.footer
+    );
   }
   toDOM(view: EditorView) {
     const wrap = document.createElement("div");
-    wrap.className = `${this.part ? "cm-lp-part" : "cm-lp-slide"} preview font-serif`;
-    // A part is in a document, whose tables size themselves; a slide is a deck's.
-    const html = slideLiveHtml(this.source, this.bib);
-    wrap.innerHTML = this.part ? sizeTables(html) : html;
+    const html = slideLiveHtml(this.source, this.bib, this.resolve);
+    if (this.frame && this.section) this.drawStage(view, wrap, html, this.frame, this.section);
+    else {
+      wrap.className = "cm-lp-part preview font-serif";
+      wrap.innerHTML = sizeTables(html); // a document's tables size themselves
+    }
     void runMermaid(wrap);
     const root = blockRoot(wrap);
     root.addEventListener("mousedown", (e) => {
@@ -1500,12 +1565,66 @@ class SlideWidget extends WidgetType {
     });
     return root;
   }
+  private drawStage(
+    view: EditorView,
+    wrap: HTMLElement,
+    html: string,
+    frame: DeckFrame,
+    s: NonNullable<SlideWidget["section"]>,
+  ) {
+    wrap.className = s.hidden ? "cm-lp-slide cm-lp-slide-hidden" : "cm-lp-slide";
+    const stage = document.createElement("div");
+    stage.className = frame.foot ? "reveal has-deck-foot" : "reveal";
+    stage.style.setProperty("--stage-w", `${DECK_SIZE.width}px`);
+    stage.style.setProperty("--stage-h", `${DECK_SIZE.height}px`);
+    stage.style.zoom = String(lastStageZoom);
+    const slides = document.createElement("div");
+    slides.className = "slides";
+    const section = document.createElement("section");
+    // `.hidden-slide` and `.hidden` would take the card away; it is dimmed instead.
+    section.className = ["present", ...s.classes.filter((c) => c !== "hidden" && c !== "hidden-slide")].join(" ");
+    for (const [key, value] of s.background) {
+      section.style.setProperty(key, key === "background-image" ? `url("${value.replace(/"/g, "%22")}")` : value);
+    }
+    if (s.background.some(([k]) => k === "background-image")) {
+      // reveal's defaults for a background image
+      if (!section.style.backgroundSize) section.style.backgroundSize = "cover";
+      if (!section.style.backgroundPosition) section.style.backgroundPosition = "center";
+      section.style.backgroundRepeat = "no-repeat";
+    }
+    section.innerHTML = html;
+    slides.appendChild(section);
+    stage.appendChild(slides);
+    if (frame.footer) {
+      const foot = document.createElement("div");
+      foot.className = "deck-footer";
+      foot.textContent = frame.footer;
+      stage.appendChild(foot);
+    }
+    wrap.appendChild(stage);
+    if (typeof ResizeObserver === "undefined") return; // jsdom
+    const ro = new ResizeObserver(() => {
+      if (!wrap.clientWidth) return;
+      const zoom = wrap.clientWidth / DECK_SIZE.width;
+      if (stage.style.zoom === String(zoom)) return;
+      lastStageZoom = zoom;
+      stage.style.zoom = String(zoom);
+      view.requestMeasure();
+    });
+    ro.observe(wrap);
+    stageObservers.set(wrap, ro);
+  }
+  destroy(dom: HTMLElement) {
+    const wrap = dom.firstElementChild as HTMLElement | null;
+    if (wrap) stageObservers.get(wrap)?.disconnect();
+  }
   get estimatedHeight() {
     // A rough guess only: CodeMirror re-measures the real height once the
-    // widget is in the DOM. Scaled with the source rather than a flat number,
-    // so a short slide and a dense one are not equally (mis)guessed before
-    // that first measurement lands.
-    return (this.part ? 40 : 120) + 22 * this.source.split("\n").length;
+    // widget is in the DOM. A slide is its stage's height at the last scale;
+    // a part scales with its source, so a short one and a dense one are not
+    // equally (mis)guessed before that first measurement lands.
+    if (this.frame) return DECK_SIZE.height * lastStageZoom + 24;
+    return 40 + 22 * this.source.split("\n").length;
   }
   ignoreEvent(e: Event) {
     return e.type === "mousedown";
@@ -1573,8 +1692,11 @@ interface BlockState {
 
 function buildBlocks(state: EditorState): BlockState {
   try {
-    const { deck, blocks, boxes } = liveBlocks(state.doc.toString(), syntaxTree(state), shownSource(state));
+    const text = state.doc.toString();
+    const { deck, blocks, boxes } = liveBlocks(text, syntaxTree(state), shownSource(state));
     const bib = bibOf(state);
+    const resolve = state.facet(resolveSrcFacet);
+    const frame = deck ? deckFrame(text) : null;
     const all: Range<Decoration>[] = [];
     const atoms = new RangeSetBuilder<Decoration>();
     for (const b of blocks) {
@@ -1582,8 +1704,8 @@ function buildBlocks(state: EditorState): BlockState {
         b.kind === "hide"
           ? null
           : b.kind === "slide" || b.kind === "part"
-            ? new SlideWidget(b.source, b.from, bib, b.kind === "part")
-            : new BlockWidget(b.source, b.kind, b.from, bib);
+            ? new SlideWidget(b.source, b.from, bib, resolve, b.kind === "slide" ? frame : null)
+            : new BlockWidget(b.source, b.kind, b.from, bib, resolve);
       const deco = widget ? Decoration.replace({ widget, block: true }) : hiddenBlock;
       all.push(deco.range(b.from, b.to));
       atoms.add(b.from, b.to, deco);
@@ -1594,7 +1716,7 @@ function buildBlocks(state: EditorState): BlockState {
     }
     // A document ends with its references, as its page does (a deck lists them
     // on a slide of their own, which the deck build adds).
-    const refs = deck ? "" : referencesHtml(state.doc.toString(), bib);
+    const refs = deck ? "" : referencesHtml(text, bib);
     if (refs) all.push(Decoration.widget({ widget: new ReferencesWidget(refs), block: true, side: 1 }).range(state.doc.length));
     return { deck, ranges: blocks.map((b) => ({ from: b.from, to: b.to })), decorations: Decoration.set(all, true), atomic: atoms.finish() };
   } catch {
@@ -1620,7 +1742,9 @@ const blockField = StateField.define<BlockState>({
       !tr.docChanged &&
       syntaxTree(tr.startState) === syntaxTree(tr.state) &&
       bibOf(tr.startState) === bibOf(tr.state) &&
-      sameShown(shownSource(tr.startState), shownSource(tr.state))
+      sameShown(shownSource(tr.startState), shownSource(tr.state)) &&
+      tr.startState.facet(resolveSrcFacet) === tr.state.facet(resolveSrcFacet) &&
+      !tr.effects.some((e) => e.is(assetsChanged))
     ) {
       return value;
     }
@@ -1887,6 +2011,7 @@ export const livePreview = (
     caretPlaced,
     sourceShown,
     plugin,
+    resolveSrcFacet.of(opts.resolveSrc ?? ((s) => s)),
     blockField,
     editMenuCloser,
     notesFacet.of(!opts.inlineComments),

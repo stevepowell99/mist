@@ -4,6 +4,7 @@ import DOMPurify from "dompurify";
 import { shownSlides } from "~/lib/slides-build";
 import { slideThumbHtml, slideNotes } from "~/lib/slide-thumb";
 import { themeCss } from "~/lib/themes";
+import { DECK_SIZE } from "~/shared/constants";
 import type { DeckStep } from "~/lib/usePresent";
 
 /** mm:ss (or h:mm:ss past an hour) elapsed since the talk started. */
@@ -106,7 +107,7 @@ export default function PresenterRail({
         /* Show the top-left of the next slide larger, rather than the whole
            slide tiny: zoom up and clip to roughly the top-left 60%. */
         <div className="h-[190px] w-full overflow-hidden rounded border border-border bg-white">
-          <div className="preview origin-top-left" style={{ width: 1280, zoom: 0.45 }} dangerouslySetInnerHTML={{ __html: nextHtml }} />
+          <div className="preview origin-top-left" style={{ width: DECK_SIZE.width, zoom: 0.45 }} dangerouslySetInnerHTML={{ __html: nextHtml }} />
         </div>
       ) : (
         <div className="flex h-12 items-center justify-center rounded border border-dashed border-border text-sm text-muted">

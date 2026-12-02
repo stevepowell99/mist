@@ -286,21 +286,22 @@ export function classesFrom(attr: string): string[] {
 /** A leading `# Heading {.cls background-color="..."}` becomes section attributes.
  *  Works with or without the `{ ... }` block, so a plain `# Title` divider is
  *  recognised too. */
-function parseHeading(line: string, ctx: AssetCtx): { heading: string; classAttr: string; bgAttr: string } {
+function parseHeading(
+  line: string,
+  resolve: (src: string) => string,
+): { heading: string; classes: string[]; bg: [string, string][] } {
   const hm = line.match(/^(#{1,6})\s+(.*)$/);
-  if (!hm) return { heading: line, classAttr: "", bgAttr: "" };
+  if (!hm) return { heading: line, classes: [], bg: [] };
   const hashes = hm[1];
   const am = line.match(/^#{1,6}\s+(.*?)\s*\{([^}]*)\}\s*$/);
   const text = am ? am[1] : hm[2];
   const attr = am ? am[2] : "";
   const classes = classesFrom(attr);
-  const bg: string[] = [];
+  const bg: [string, string][] = [];
   for (const key of ["background-color", "background-image", "background-size", "background-position"]) {
     const v = attr.match(new RegExp(`${key}="([^"]+)"`));
     if (!v) continue;
-    let val = v[1];
-    if (key === "background-image") val = resolveAssetSrc(val, ctx);
-    bg.push(`data-${key}="${val}"`);
+    bg.push([key, key === "background-image" ? resolve(v[1]) : v[1]]);
   }
   const heading = text ? `${hashes} ${text}` : ""; // drop empty (e.g. .no-title) headings
   // A section-divider (lone #) or title-page slide with no background of its own
@@ -311,9 +312,27 @@ function parseHeading(line: string, ctx: AssetCtx): { heading: string; classAttr
   // covers only the 16:9 area and leaves light gutters). So themes no longer paint
   // divider/title sections; they just set --divider-bg and the divider text colour.
   if (!bg.length && (hashes.length === 1 || classes.includes("title-page"))) {
-    bg.push(`data-background-color="var(--divider-bg, var(--slide-bg))"`);
+    bg.push(["background-color", "var(--divider-bg, var(--slide-bg))"]);
   }
-  return { heading, classAttr: classes.length ? ` class="${classes.join(" ")}"` : "", bgAttr: bg.join(" ") };
+  return { heading, classes, bg };
+}
+
+/**
+ * What the deck puts on one slide's section, for a renderer that draws a slide
+ * outside reveal (Live view's cards): the heading's classes, and its background
+ * as reveal's `background-*` settings (a lone `#` divider or a title page gets
+ * the theme's divider colour, as in the deck). A heading behind a CriticMarkup
+ * opener (`{++## Title`) is read from where its markdown starts.
+ */
+export function slideSection(
+  slideMd: string,
+  resolve: (src: string) => string,
+): { classes: string[]; background: [string, string][]; hidden: boolean } {
+  const first = slideMd.match(/^(?:[ \t]*\n)*([^\n]*)/)![1];
+  const line = first.slice(markdownStart(first, 0));
+  if (!/^#{1,6}\s/.test(line)) return { classes: [], background: [], hidden: false };
+  const { classes, bg } = parseHeading(line, resolve);
+  return { classes, background: bg, hidden: isHiddenSlide(line) };
 }
 
 /** Markup aliases: a friendly class name that expands to a set of standard
@@ -603,12 +622,12 @@ function buildSection(slideMd: string, ctx: AssetCtx): string {
   let body = slideMd;
   if (/^#{1,6}\s/.test(headingLine)) {
     if (isHiddenSlide(slideMd)) return "";
-    const parsed = parseHeading(headingLine, ctx);
-    classAttr = parsed.classAttr;
+    const parsed = parseHeading(headingLine, (src) => resolveAssetSrc(src, ctx));
+    if (parsed.classes.length) classAttr = ` class="${parsed.classes.join(" ")}"`;
     // reveal.js markdown slides take their background via a leading
     // `<!-- .slide: ... -->` comment, not a section-element attribute (the
     // markdown plugin regenerates the slide and ignores section attrs).
-    if (parsed.bgAttr) bgComment = `<!-- .slide: ${parsed.bgAttr} -->\n`;
+    if (parsed.bg.length) bgComment = `<!-- .slide: ${parsed.bg.map(([k, v]) => `data-${k}="${v}"`).join(" ")} -->\n`;
     body = [parsed.heading, ...lines.slice(h + 1)].join("\n");
   }
   // The shared grammar pipeline masks code so an example like `[x]{.y}` shown in
@@ -695,14 +714,14 @@ function extractNavMode(frontmatter: string): "linear" | "grid" | "default" {
 /** A global footer line shown on every slide, from `footer:` (top-level or
  *  nested under format.revealjs, both reached by the multiline match). Plain
  *  text; empty/missing means no footer. */
-function extractFooter(frontmatter: string): string {
+export function extractFooter(frontmatter: string): string {
   const m = frontmatter.match(/^\s*footer:\s*(.+)$/m);
   return m ? m[1].trim().replace(/^["']|["']$/g, "") : "";
 }
 
 /** Reveal's slideNumber config from `slide-number:` (default off). `true` ->
  *  'c/t' (current/total); a format string like 'c/t' or 'h.v' passes through. */
-function extractSlideNumber(frontmatter: string): string {
+export function extractSlideNumber(frontmatter: string): string {
   const m = frontmatter.match(/^\s*slide-number:\s*(.+)$/m);
   if (!m) return "false";
   const v = m[1].trim().replace(/^["']|["']$/g, "").toLowerCase();
@@ -764,6 +783,23 @@ function cssUrl(
 
 /** Pull raw `<style>...</style>` blocks out of the body so reveal does not show
  *  them as text; Quarto hoists such inline CSS to the page head, so do the same. */
+/**
+ * The CSS a deck's cards wear in Live view: the deck's theme, as the deck's
+ * own page loads it, and the deck's `<style>` blocks nested under the card
+ * (`.cm-lp-slide`), so a rule the deck writes for `.reveal`, or for a bare
+ * `h2`, reaches its cards and nothing else on the page. An `@import` cannot
+ * nest, so it goes first. A deck's `css:` files are not loaded here.
+ */
+export function deckLiveCss(md: string, frontmatter = ""): string {
+  const fm = frontmatter || stripFrontmatter(md).frontmatter;
+  const blocks = [...md.matchAll(STYLE_BLOCK_RE)].map((m) => m[1]);
+  if (!blocks.length) return themeCss(fm);
+  const importRe = /^\s*@import\b.*$/gm;
+  const own = blocks.join("\n");
+  const imports = own.match(importRe) ?? [];
+  return `${imports.join("\n")}\n${themeCss(fm)}\n.cm-lp-slide {\n${own.replace(importRe, "")}\n}`;
+}
+
 function extractStyleBlocks(md: string): { body: string; styles: string } {
   const blocks: string[] = [];
   const body = md.replace(STYLE_BLOCK_RE, (_m, css: string) => {

@@ -1,5 +1,6 @@
 import { deckKeys } from "./deck-keys";
 import { openExternalLink } from "./external-links";
+import { DECK_SIZE } from "~/shared/constants";
 
 /**
  * `.incremental`: each child of the marked box arrives on its own click, a list
@@ -164,7 +165,7 @@ var KEYBOARD = EMBEDDED ? {27:null, 83:null} : {27:null};
 // overstuffed slide is clipped at the slide height (like the HTML preview, which
 // clips with section{overflow:hidden}) instead of reveal spilling the overflow
 // onto extra printed pages.
-var REVEAL_CONFIG = {plugins:revealPlugins,hash:false,controls:true,progress:true,slideNumber:${slideNumber},keyboard:KEYBOARD,help:false,overview:true,center:false,navigationMode:'${navigationMode}',pdfSeparateFragments:${separateFragments},pdfMaxPagesPerSlide:1,scrollActivationWidth:null,width:1280,height:720};
+var REVEAL_CONFIG = {plugins:revealPlugins,hash:false,controls:true,progress:true,slideNumber:${slideNumber},keyboard:KEYBOARD,help:false,overview:true,center:false,navigationMode:'${navigationMode}',pdfSeparateFragments:${separateFragments},pdfMaxPagesPerSlide:1,scrollActivationWidth:null,width:${DECK_SIZE.width},height:${DECK_SIZE.height}};
 function relayout(){ try { Reveal.layout(); } catch (e) {} }
 // Re-run layout across a few frames. In a sandboxed iframe reveal can init
 // before the pane has its real size, leaving the deck unscaled; these catch it.

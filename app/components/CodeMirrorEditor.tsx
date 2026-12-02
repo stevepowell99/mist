@@ -15,7 +15,7 @@ import { criticMarkup } from "~/lib/cm-criticmarkup";
 import { selectionToolbar } from "~/lib/cm-selection-toolbar";
 import { wordCount } from "~/lib/cm-word-count";
 import { markdownLineStyle } from "~/lib/cm-markdown-style";
-import { livePreview } from "~/lib/cm-live-preview";
+import { assetsChanged, livePreview } from "~/lib/cm-live-preview";
 import { fencedDivStyle } from "~/lib/cm-fenced-divs";
 import { suggestMode } from "~/lib/cm-suggest";
 import { wrapKeymap, wrapOnSelection } from "~/lib/cm-shortcuts";
@@ -380,6 +380,12 @@ export default function CodeMirrorEditor({
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [live]);
+
+  // The asset token is a fetch too, and is renewed: Live's drawn slides and
+  // tables resolve their images once, so tell them when the resolver changes.
+  useEffect(() => {
+    viewRef.current?.dispatch({ effects: assetsChanged.of(null) });
+  }, [resolveSrc]);
 
   // The bib library is a fetch that lands after the first build. Handing it in
   // as a transaction is what makes the live layer redraw its citations.

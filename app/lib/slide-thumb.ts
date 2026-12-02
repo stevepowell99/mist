@@ -4,6 +4,7 @@ import { applyGrammar, stripFrontmatter, stripPandocAttrs } from "~/lib/slides-b
 import { closeCutSpans, renderCriticHtml } from "~/lib/critic";
 import { insertPosAnchors } from "~/lib/source-anchors";
 import { convertCitations, type BibLibrary } from "~/lib/citations";
+import { rewriteImagesWith } from "~/lib/asset-urls";
 
 /** Render a slide fragment's markdown to styled HTML for a thumbnail, the same
  *  way the document Preview does: the house grammar is global CSS, so a `.preview`
@@ -23,11 +24,17 @@ export function slideThumbHtml(md: string): string {
  *  being edited. `source` is already slide-relative (a `slideSpans` span's own
  *  text), so the anchors need no frontmatter offset. Citations become inline
  *  APA from `bib`, at the same point in the pipeline as the document preview
- *  (render-document.ts); the deck's References slide is reveal's alone. */
-export function slideLiveHtml(source: string, bib: BibLibrary | null = null): string {
+ *  (render-document.ts); the deck's References slide is reveal's alone. Images
+ *  take their src from `resolve` (the document's asset proxy), after the
+ *  anchors are placed, so a long URL moves no anchor. */
+export function slideLiveHtml(
+  source: string,
+  bib: BibLibrary | null = null,
+  resolve: (src: string) => string = (s) => s,
+): string {
   // A suggestion the slide split cut shows its share on each slide, marked up.
   const { text, shift } = closeCutSpans(source);
-  const anchored = insertPosAnchors(text, -shift);
+  const anchored = rewriteImagesWith(insertPosAnchors(text, -shift), resolve);
   const converted = applyGrammar(anchored, { afterConvert: stripPandocAttrs });
   const cited = bib ? convertCitations(converted, bib).text : converted;
   const withCritic = renderCriticHtml(cited);

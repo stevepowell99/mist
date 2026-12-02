@@ -51,7 +51,7 @@ import { viewButtons, viewFor, type DocView } from "~/components/Toolbar";
 import DocNavbar from "~/components/DocNavbar";
 import BackToLive from "~/components/BackToLive";
 import { useOutlineOpen } from "~/lib/outline-open";
-import { deckSlideLayout, fileTitle } from "~/lib/slides-build";
+import { deckLiveCss, deckSlideLayout, fileTitle } from "~/lib/slides-build";
 import { anchoredBlock } from "~/lib/source-anchors";
 
 // useLayoutEffect on the client (so scroll is restored before paint, no flash),
@@ -244,8 +244,12 @@ function DocumentLayout({ id, local, initialLive }: { id: string; local: boolean
     },
     [role, setMode, setCriticView],
   );
-  // A document's page is its Live view, so Live wears the document's theme.
-  const liveTheme = useMemo(() => (deck ? "" : liveThemeCss(frontmatter)), [deck, frontmatter]);
+  // A document's page is its Live view, so Live wears the document's theme; a
+  // deck's cards wear the deck's theme and its own `<style>` blocks.
+  const liveTheme = useMemo(
+    () => (deck ? deckLiveCss(markdown, frontmatter) : liveThemeCss(frontmatter)),
+    [deck, markdown, frontmatter],
+  );
   const slidesMode = showPreview && deck;
   // Default split ratio (editor width) when no saved position applies: a slim
   // editor for a deck so the slide preview dominates, a bit wider for a document.

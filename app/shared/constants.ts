@@ -11,6 +11,10 @@ export const APP_NAME = "gmist";
  */
 export const DEPLOYED_ORIGIN = "https://mist.broad-smoke-cc64.workers.dev";
 
+/** A deck's stage in CSS pixels: reveal lays every slide out at this size and
+ *  scales it to the window, and a slide drawn outside reveal does the same. */
+export const DECK_SIZE = { width: 1280, height: 720 } as const;
+
 export function isValidDocumentId(id: string): boolean {
   if (id.length !== 8) return false;
   return /^[a-z0-9]+$/.test(id);

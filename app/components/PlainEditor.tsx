@@ -48,10 +48,10 @@ import { idToPath } from "~/lib/localfs-ids";
 import { chordKeys, useChords } from "~/lib/chord";
 import CommitButton from "~/components/CommitButton";
 import OutlinePanel from "~/components/OutlinePanel";
-import { livePreview } from "~/lib/cm-live-preview";
+import { assetsChanged, livePreview } from "~/lib/cm-live-preview";
 import { resolveAssetSrc, type AssetCtx } from "~/lib/asset-urls";
 import { parseBib, type BibLibrary } from "~/lib/citations";
-import { extractBibPaths } from "~/lib/slides-build";
+import { deckLiveCss, extractBibPaths } from "~/lib/slides-build";
 import { useFileSync, type FileSyncBuffer, type RecoveryCopy } from "~/lib/useFileSync";
 import { rawFrontmatter } from "~/lib/thread-serialization";
 import { liveThemeCss } from "~/lib/themes";
@@ -293,6 +293,8 @@ export default function PlainEditor({
       origin: typeof window === "undefined" ? "" : window.location.origin,
       driveToken: folderId ? assetToken ?? "" : "",
     };
+    // Live's drawn slides and tables resolve their images once: redraw them.
+    view.current?.dispatch({ effects: assetsChanged.of(null) });
   }, [fileId, name, folderId, assetToken]);
   const resolveSrc = useCallback((src: string) => resolveAssetSrc(src, assetCtx.current), []);
 
@@ -300,8 +302,9 @@ export default function PlainEditor({
   // them (including an absolute or ~ path, the only way to reach a library that
   // is not an ancestor of the file), else walks up the folders for a `.bib`.
   const frontmatter = useMemo(() => rawFrontmatter(text), [text]);
-  // A document's page is its Live view, so Live wears the document's theme.
-  const liveTheme = useMemo(() => (deck ? "" : liveThemeCss(frontmatter)), [deck, frontmatter]);
+  // A document's page is its Live view, so Live wears the document's theme; a
+  // deck's cards wear the deck's theme and its own `<style>` blocks.
+  const liveTheme = useMemo(() => (deck ? deckLiveCss(text) : liveThemeCss(frontmatter)), [deck, text, frontmatter]);
   useEffect(() => {
     const m = /^\s*lang(?:uage)?:\s*(.+)$/m.exec(frontmatter);
     langRef.current = m ? m[1].trim().replace(/^["']|["']$/g, "") : "en-GB";
