@@ -30,3 +30,29 @@ describe("a slide drawn outside the deck", () => {
     expect(slideLiveHtml("## Code\n\n```\n## x {.y}\n```\n")).toContain("{.y}");
   });
 });
+
+describe("a slide in Live view whose suggestion the slide split cut", () => {
+  const el = (html: string) => {
+    const d = document.createElement("div");
+    d.innerHTML = html;
+    return d;
+  };
+
+  it("marks up its own share and shows no stray delimiter", () => {
+    // `{++## Two … ++}## Three` is one addition over a slide break.
+    const opens = el(slideLiveHtml("{++## Two\n\nadded\n\n"));
+    expect(opens.querySelector(".cm-addition h2")?.textContent).toBe("Two");
+    const closes = el(slideLiveHtml("more added\n\n++}## Three\n\nbody\n"));
+    expect(closes.querySelector(".cm-addition")?.textContent).toContain("more added");
+    expect(closes.querySelector("h2")?.textContent).toBe("Three");
+    for (const d of [opens, closes]) expect(d.textContent).not.toMatch(/\{\+\+|\+\+\}/);
+  });
+
+  it("keeps every anchor's position inside the slide", () => {
+    const positions = [...el(slideLiveHtml("x++}## Three\n\nbody\n")).querySelectorAll("br[data-pos]")].map((b) =>
+      Number(b.getAttribute("data-pos")),
+    );
+    expect(positions).toContain("x++}## Three\n\n".length);
+    expect(positions.every((p) => p >= -3)).toBe(true);
+  });
+});

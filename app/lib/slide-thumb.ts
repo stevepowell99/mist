@@ -1,7 +1,7 @@
 import { marked } from "marked";
 import DOMPurify from "dompurify";
 import { applyGrammar, stripFrontmatter, stripPandocAttrs } from "~/lib/slides-build";
-import { renderCriticHtml } from "~/lib/critic";
+import { closeCutSpans, renderCriticHtml } from "~/lib/critic";
 import { insertPosAnchors } from "~/lib/source-anchors";
 import { convertCitations, type BibLibrary } from "~/lib/citations";
 
@@ -25,7 +25,9 @@ export function slideThumbHtml(md: string): string {
  *  APA from `bib`, at the same point in the pipeline as the document preview
  *  (render-document.ts); the deck's References slide is reveal's alone. */
 export function slideLiveHtml(source: string, bib: BibLibrary | null = null): string {
-  const anchored = insertPosAnchors(source);
+  // A suggestion the slide split cut shows its share on each slide, marked up.
+  const { text, shift } = closeCutSpans(source);
+  const anchored = insertPosAnchors(text, -shift);
   const converted = applyGrammar(anchored, { afterConvert: stripPandocAttrs });
   const cited = bib ? convertCitations(converted, bib).text : converted;
   const withCritic = renderCriticHtml(cited);

@@ -1,4 +1,4 @@
-import { criticSpans, type CriticSpan } from "./critic";
+import { criticSpans, markdownStart, type CriticSpan } from "./critic";
 import { quickHash } from "~/shared/hash";
 
 /**
@@ -180,7 +180,7 @@ export function slideCommentChange(text: string, slideStart: number, note: strin
   const lineAfter = (end: number) => (end < text.length ? text.slice(end + 1, lineEnd(end + 1)) : null);
   const start = Math.max(0, Math.min(slideStart, text.length));
   const first = text.slice(start, lineEnd(start));
-  if (!/^#{1,6}\s/.test(first) && !COMMENT_LINE_RE.test(first) && outsideMarkup(text, start) === start) {
+  if (!/^#{1,6}\s/.test(first.slice(markdownStart(first))) && !COMMENT_LINE_RE.test(first) && outsideMarkup(text, start) === start) {
     const insert = `${comment}\n\n`;
     return { changes: [{ from: start, to: start, insert }], cursor: start + comment.length };
   }

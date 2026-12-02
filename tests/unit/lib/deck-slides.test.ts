@@ -19,4 +19,9 @@ describe("deckSlides titles", () => {
   it("numbers a slide that holds nothing to name it by", () => {
     expect(deckSlides("## One\n\n---\n\n## {.no-title}\n")[1].title).toBe("Slide 2");
   });
+
+  it("names a slide whose heading opens or closes a suggestion by its heading", () => {
+    const md = "## One\n\n{++## Two {.center}\n\nadded\n\n++}## Three++}\n\nmore\n";
+    expect(deckSlides(md).map((s) => s.title)).toEqual(["One", "Two", "Three"]);
+  });
 });

@@ -93,9 +93,9 @@ describe("deck layout follows what the deck builds from", () => {
   });
 
   it("counts a suggested new slide", () => {
-    // The addition opens on the heading line, so the raw source does not split there.
+    // The addition opens on the heading line; the raw split reads past it, as the deck does.
     const src = "## A\n\na\n\n{++## New\n\nnew++}\n\n## B\n\nb\n";
-    expect(slideIndexForOffset(src, src.indexOf("b\n"))).toBe(1);
+    expect(slideIndexForOffset(src, src.indexOf("b\n"))).toBe(2);
     expect(deckIndexForOffset(src, src.indexOf("new++"))).toBe(1);
     expect(deckIndexForOffset(src, src.indexOf("b\n"))).toBe(2);
     expect(offsetForDeckIndex(src, 1)).toBe(src.indexOf("## New"));

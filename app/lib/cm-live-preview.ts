@@ -31,6 +31,7 @@ import { MERMAID_START, runMermaid } from "./mermaid";
 import { criticSpans, markdownStart, type CriticSpan } from "./critic";
 import { CALLOUT_ALIAS, divFence, isSlideDeck, slideSpans, stripFrontmatter } from "./slides-build";
 import { slideLiveHtml } from "./slide-thumb";
+import { anchoredBlock } from "./source-anchors";
 import { sizeTables } from "./table-size";
 import { citationSpans, convertCitations, formatReferenceList, type BibLibrary } from "./citations";
 import { bibOf } from "./cm-citations";
@@ -1526,7 +1527,7 @@ class SlideWidget extends WidgetType {
 function slideClickPos(wrap: HTMLElement, clientY: number, from: number, sourceLen: number): number {
   const anchors = wrap.querySelectorAll<HTMLElement>("br[data-pos]");
   for (let i = anchors.length - 1; i >= 0; i--) {
-    const top = anchors[i].nextElementSibling?.getBoundingClientRect().top;
+    const top = anchoredBlock(anchors[i], wrap)?.getBoundingClientRect().top;
     if (top === undefined || top > clientY) continue;
     const pos = Number(anchors[i].getAttribute("data-pos"));
     if (Number.isFinite(pos)) return from + Math.min(Math.max(pos, 0), sourceLen);

@@ -7,7 +7,7 @@
 import { driveAssetUrl, resolveAssetSrc, rewriteImages, type AssetCtx } from "~/lib/asset-urls";
 import { convertCitations, formatReferenceList, type BibLibrary } from "~/lib/citations";
 import { renderWikiLinks } from "~/lib/wikilinks";
-import { cleanPieces, stripCritic } from "~/lib/critic";
+import { cleanPieces, markdownStart, plainCritic, stripCritic } from "~/lib/critic";
 import { hasIcon, renderIcon } from "~/lib/icons";
 import type { DriveMeta } from "~/shared/types";
 // The house framework, served as the default stylesheet for every deck BEFORE
@@ -96,7 +96,8 @@ export function slideSpans(body: string): { from: number; to: number; text: stri
       flush(i - 1);
       return;
     }
-    if (/^#{1,2}\s/.test(line) && cur.some((l) => l.trim() !== "")) {
+    // A heading behind leading CriticMarkup starts a slide too (`{++## Title`).
+    if (/^#{1,2}\s/.test(line.slice(markdownStart(line))) && cur.some((l) => l.trim() !== "")) {
       flush(i - 1);
       curFrom = starts[i];
       cur = [line];
@@ -136,11 +137,16 @@ export function deckSlides(md: string): { index: number; raw: string; title: str
 
 /** A slide's trimmed source and its title, as `deckSlides` describes. */
 export function slideTitle(raw: string, index: number): { raw: string; title: string } {
-  const isHeading = (l: string) => /^#{1,6}\s/.test(l);
-  const lines = raw.split("\n").map((l) => l.trim()).filter(Boolean);
+  // A slide's raw text can open or close a suggestion on its heading's line.
+  const lines = raw
+    .split("\n")
+    .map((l) => l.trim())
+    .filter(Boolean);
+  const own = (l: string) => l.slice(markdownStart(l));
+  const isHeading = (l: string) => /^#{1,6}\s/.test(own(l));
   const fromHeading = lines
     .filter(isHeading)
-    .map((l) => l.replace(/^#{1,6}\s*/, "").replace(/\s*\{[^}]*\}\s*$/, "").trim())
+    .map((l) => plainCritic(own(l).replace(/^#{1,6}\s*/, "")).replace(/\s*\{[^}]*\}\s*$/, "").trim())
     .find(Boolean);
   const firstLine = lines.find((l) => !isHeading(l) && !l.startsWith(":::"))?.slice(0, 60);
   return { raw: raw.trim(), title: fromHeading || firstLine || `Slide ${index + 1}` };

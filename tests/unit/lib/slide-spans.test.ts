@@ -50,4 +50,11 @@ describe("slideSpans", () => {
     expect(spans.map((s) => s.text.trim())).toEqual(["# Title\n\ncontent", "# Next\n\nmore"]);
     checkRoundtrip(body);
   });
+
+  it("a heading behind CriticMarkup starts a slide, as it does in the deck", () => {
+    const body = "## One\n\ntext\n\n{++## Two\n\nadded\n\n++}## Three\n\nmore\n";
+    const spans = slideSpans(body);
+    expect(spans.map((s) => s.text.trim())).toEqual(["## One\n\ntext", "{++## Two\n\nadded", "++}## Three\n\nmore"]);
+    checkRoundtrip(body);
+  });
 });

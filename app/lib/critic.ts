@@ -311,6 +311,37 @@ export function plainCritic(text: string): string {
   return out;
 }
 
+/** A piece cut from a longer text (one slide of a deck) with each span the cut
+ *  broke closed inside it: a closer whose opener lies in an earlier piece gets
+ *  that opener at the piece's start, and an opener whose closer lies in a later
+ *  piece gets that closer at its end, so the piece shows its share of the
+ *  suggestion marked up. `shift` is the length put at the start. */
+export function closeCutSpans(piece: string): { text: string; shift: number } {
+  const spans = criticSpans(piece);
+  const lone = (i: number) => !spans.some((s) => i >= s.from && i < s.to);
+  let head = "";
+  for (let i = 0; i < piece.length; i++) {
+    if (!lone(i)) continue;
+    if (isCriticOpenerAt(piece, i)) break;
+    const c = CLOSERS.indexOf(piece.slice(i, i + 3));
+    if (c >= 0) {
+      head = OPENERS[c];
+      break;
+    }
+  }
+  let tail = "";
+  for (let i = piece.length - 3; i >= 0; i--) {
+    if (!lone(i)) continue;
+    if (CLOSERS.includes(piece.slice(i, i + 3))) break;
+    const o = OPENERS.indexOf(piece.slice(i, i + 3));
+    if (o >= 0) {
+      tail = CLOSERS[o];
+      break;
+    }
+  }
+  return { text: head + piece + tail, shift: head.length };
+}
+
 /** A document's text with its suggestions shown as the view asks: HTML spans
  *  for Suggestions, plain text for Final and Original. */
 export function renderCriticView(text: string, view: CriticView): string {
