@@ -207,7 +207,9 @@ function collect(tree: Tree, ctx: Ctx, from: number, to: number): HideRange[] {
           // would leave the heading text looking like a plain paragraph.
           if (!/^ATXHeading/.test(parent.name)) return;
           const line = ctx.lineAt(n.from);
-          if (n.from <= line.from + 3) add(n.from, spacesAfter(ctx, n.to, line.to), undefined, true);
+          // The opening run starts the heading, which leading CriticMarkup can
+          // put further along the line (`{++# Heading`, `cm-markdown.ts`).
+          if (n.from === parent.from) add(n.from, spacesAfter(ctx, n.to, line.to), undefined, true);
           // A closing run (`## Heading ##`) takes the space before it instead.
           else add(spacesBefore(ctx, n.from, line.from), n.to);
           return;

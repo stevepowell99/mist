@@ -5,10 +5,10 @@
  * for this person on this file, never shared with anyone else in the room.
  * Final and Original are read-only, in every view.
  */
-import { EditorState, Transaction, type Extension } from "@codemirror/state";
-import { EditorView } from "@codemirror/view";
+import { EditorState, Prec, StateField, Transaction, type Extension } from "@codemirror/state";
+import { Decoration, EditorView, type DecorationSet } from "@codemirror/view";
 import type { DocMode } from "~/shared/types";
-import type { CriticView } from "~/lib/critic";
+import { cleanPieces, type CriticView } from "~/lib/critic";
 
 export type ModeChoice = DocMode | "final" | "original";
 
@@ -46,11 +46,89 @@ export function frozen(): Extension {
   ];
 }
 
-/** The editor half of a reading view: frozen, with a class that hides the side
- *  of each suggestion the view drops (app.css, "Final and Original"). */
+/** A stretch of the editor's text a reading view removes. */
+export interface Dropped {
+  from: number;
+  to: number;
+  /** Whole lines, removed as a block: no blank line or drawn block is left. */
+  block: boolean;
+}
+
+/**
+ * What Final or Original removes from the text: the gaps between the pieces it
+ * keeps (`cleanPieces`), shaped the way an editor can remove them. Whole lines
+ * go as one block, so a long suggestion leaves neither a drawn table nor a
+ * column of blank lines; the part of a line beside kept text goes inline, and a
+ * line's kept text stays on its own line. Where a block sits between two blank
+ * lines, the blank line after it goes too, as markdown reads the two as one.
+ */
+export function droppedRanges(text: string, view: "final" | "original"): Dropped[] {
+  const lineStart = (p: number) => text.lastIndexOf("\n", p - 1) + 1;
+  const lineEnd = (p: number) => {
+    const n = text.indexOf("\n", p);
+    return n < 0 ? text.length : n;
+  };
+  const blank = (a: number, b: number) => text.slice(a, b).trim() === "";
+  const out: Dropped[] = [];
+  const inline = (from: number, to: number) => {
+    if (to > from) out.push({ from, to, block: false });
+  };
+  const block = (from: number, to: number) => {
+    if (from > to) return;
+    const nextFrom = to + 1;
+    if (nextFrom < text.length && blank(nextFrom, lineEnd(nextFrom)) && (from === 0 || blank(lineStart(from - 1), from - 1))) {
+      to = lineEnd(nextFrom);
+    }
+    out.push({ from, to, block: true });
+  };
+  const gaps: { from: number; to: number }[] = [];
+  let last = 0;
+  for (const p of cleanPieces(text, view)) {
+    if (p.from > last) gaps.push({ from: last, to: p.from });
+    last = p.to;
+  }
+  if (text.length > last) gaps.push({ from: last, to: text.length });
+
+  for (const { from: a, to: b } of gaps) {
+    const wholeHead = blank(lineStart(a), a);
+    const wholeTail = blank(b, lineEnd(b));
+    if (lineStart(a) === lineStart(b)) {
+      if (wholeHead && wholeTail) block(lineStart(a), lineEnd(b));
+      else inline(a, b);
+      continue;
+    }
+    let from = lineStart(a);
+    let to = lineEnd(b);
+    if (!wholeHead) {
+      inline(a, lineEnd(a));
+      from = lineEnd(a) + 1;
+    }
+    if (!wholeTail) to = lineStart(b) - 1;
+    block(from, to);
+    if (!wholeTail) inline(lineStart(b), b);
+  }
+  return out;
+}
+
+function dropField(view: "final" | "original") {
+  const decos = (text: string): DecorationSet =>
+    Decoration.set(droppedRanges(text, view).map((d) => Decoration.replace({ block: d.block }).range(d.from, d.to)));
+  return StateField.define<DecorationSet>({
+    create: (s) => decos(s.doc.toString()),
+    update: (v, tr) => (tr.docChanged ? decos(tr.state.doc.toString()) : v),
+    provide: (f) => [EditorView.decorations.from(f), EditorView.atomicRanges.of((v) => v.state.field(f))],
+  });
+}
+// Highest, so the block removing a long suggestion wins over a drawn block
+// (Live view's tables, diagrams, slides) inside it.
+const dropFields = { final: Prec.highest(dropField("final")), original: Prec.highest(dropField("original")) };
+
+/** The editor half of a reading view: frozen, with the side of each suggestion
+ *  the view drops removed from the text (`droppedRanges`). The class is for
+ *  what a drawn block renders itself (app.css, "Final and Original"). */
 export function readingExt(view: CriticView): Extension {
   if (view === "suggestions") return [];
-  return [frozen(), EditorView.editorAttributes.of({ class: `critic-${view}` })];
+  return [frozen(), dropFields[view], EditorView.editorAttributes.of({ class: `critic-${view}` })];
 }
 
 /** What the review panels say in place of their buttons while the text is read. */

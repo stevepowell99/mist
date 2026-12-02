@@ -6,7 +6,8 @@ import { syntaxTree } from "@codemirror/language";
 import type { Tree } from "@lezer/common";
 import { editorMarkdown, editorParser } from "~/lib/cm-markdown";
 import { criticMarkup } from "~/lib/cm-criticmarkup";
-import { livePreview } from "~/lib/cm-live-preview";
+import { hideRanges, livePreview } from "~/lib/cm-live-preview";
+import { markdownLineStyle } from "~/lib/cm-markdown-style";
 
 /** Every node in `tree` as `name: text`, in document order. */
 function nodes(tree: Tree, text: string): string[] {
@@ -67,6 +68,52 @@ describe("the editor's markdown parse and CriticMarkup", () => {
 
   it("emphasis around a whole span still parses", () => {
     expect(named("**{++added++}**\n", "StrongEmphasis")).toEqual(["**{++added++}**"]);
+  });
+});
+
+describe("block syntax behind a CriticMarkup delimiter", () => {
+  it("reads a heading that opens or closes a long suggestion as a heading", () => {
+    const text = "{++# Mapping three ways {#x}\n\nBody.\n\n++}# Positioning\n";
+    expect(named(text, "ATXHeading1")).toEqual(["# Mapping three ways {#x}", "# Positioning"]);
+    expect(named(text, "CriticMark")).toEqual(["{++", "++}"]);
+  });
+
+  it("looks through a whole comment before the delimiter", () => {
+    const text = "{>> note <<}{--# Annex\n\nx --}\n";
+    expect(named(text, "CriticComment")).toEqual(["{>> note <<}"]);
+    expect(named(text, "ATXHeading1")).toEqual(["# Annex"]);
+  });
+
+  it("reads lists and quotes behind a delimiter, and a heading that ends a paragraph", () => {
+    expect(named("{--- one\n- two--}\n", "ListItem")).toEqual(["- one", "- two--}"]);
+    expect(named("{++> quoted++}\n", "Blockquote")).toEqual(["> quoted++}"]);
+    expect(named("Para line\n++}# Heading\n", "ATXHeading1")).toEqual(["# Heading"]);
+  });
+
+  it("keeps a span that only starts a paragraph whole, inside the paragraph", () => {
+    const text = "{++Added sentence.++} Then more.\n";
+    expect(named(text, "Paragraph")).toEqual([text.trimEnd()]);
+    expect(named(text, "CriticAddition")).toEqual(["{++Added sentence.++}"]);
+  });
+
+  it("hides the delimiter and the heading's hashes in Live view", () => {
+    const text = "{>> note <<}{++## Added\n";
+    const hides = hideRanges(text).map((r) => [text.slice(r.from, r.to), !!r.prefix]);
+    expect(hides).toContainEqual(["## ", true]);
+  });
+
+  it("gives the line its heading style", () => {
+    const view = new EditorView({
+      state: EditorState.create({ doc: "{++## Added heading\n\n++}### Next\n", extensions: [editorMarkdown(), markdownLineStyle] }),
+      parent: document.body,
+    });
+    try {
+      const lines = [...view.contentDOM.querySelectorAll(".cm-line")];
+      expect(lines[0].classList.contains("cm-h2")).toBe(true);
+      expect(lines[2].classList.contains("cm-h3")).toBe(true);
+    } finally {
+      view.destroy();
+    }
   });
 });
 

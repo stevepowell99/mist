@@ -701,10 +701,10 @@ body {
 }
 
 /* Final and Original (reading.ts): the editor, read-only, shows the text with
-   every suggestion accepted or rejected. The side a view drops goes, with the
-   delimiters and the comments; the side it keeps, and any highlight, reads as
-   plain text. In Source, Live and drawn blocks alike, since all three carry
-   these classes. */
+   every suggestion accepted or rejected. `readingExt` removes the side a view
+   drops from the editor's text, delimiters and comments with it; these rules
+   do the same inside what a drawn block renders itself (a table cell, say),
+   and make the side it keeps, and any highlight, read as plain text. */
 .cm-editor.critic-final .cm-deletion,
 .cm-editor.critic-original .cm-addition,
 .cm-editor:is(.critic-final, .critic-original) :is(.cm-delimiter, .cm-comment, .cm-point-marker, .cm-lp-note) {

@@ -46,6 +46,21 @@ export function criticCloserLength(text: string, i: number): number {
   return text.startsWith("~>", i) ? 2 : 0;
 }
 
+/** The CriticMarkup that opens a line at `i`, which hides the line's block
+ *  syntax from a markdown parser (`{++# Heading`, `++}# Heading`): a run of
+ *  openers, closers, `~>` and whole comments, as the ranges they cover. A
+ *  comment goes whole, since its words are no part of the line's text. */
+export function criticLead(text: string, i: number): { from: number; to: number; comment: boolean }[] {
+  const out: { from: number; to: number; comment: boolean }[] = [];
+  for (let j = i; ; ) {
+    const comment = text.startsWith("{>>", j) ? criticSpanAt(text, j) : null;
+    const len = comment ? comment.to - j : isCriticOpenerAt(text, j) ? 3 : criticCloserLength(text, j);
+    if (!len) return out;
+    out.push({ from: j, to: j + len, comment: !!comment });
+    j += len;
+  }
+}
+
 /** The span a match of `SPAN_RE` stands for, offset by `base`. */
 function spanOf(m: RegExpExecArray, base: number): CriticSpan {
   const from = base + m.index;

@@ -1,6 +1,6 @@
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
-import type { Element, MarkdownConfig, MarkdownParser } from "@lezer/markdown";
-import { criticCloserLength, criticSpanAt, isCriticOpenerAt, type CriticType } from "./critic";
+import type { BlockContext, Element, Line, MarkdownConfig, MarkdownParser } from "@lezer/markdown";
+import { criticCloserLength, criticLead, criticSpanAt, isCriticOpenerAt, type CriticType } from "./critic";
 
 /**
  * The editors' markdown parse: GFM (so tables and `~~strikethrough~~` parse),
@@ -29,8 +29,53 @@ const OPEN_BRACE = 123; // `{`
 /** First characters of the closers `++}`, `--}`, `~~}`, `==}`, `<<}` and `~>`. */
 const CLOSER_FIRST = new Set([43, 45, 126, 61, 60]);
 
+/** The blocks a line's leading CriticMarkup can hide, and those of them that
+ *  end a paragraph without a blank line before them, as CommonMark has it. */
+const BEHIND_LEAD = /^(ATXHeading\d|BulletList|OrderedList|Blockquote|FencedCode|HorizontalRule)$/;
+const INTERRUPTS = /^(ATXHeading\d|BulletList|Blockquote|FencedCode|HorizontalRule)$/;
+
+/**
+ * The block a line holds behind its leading CriticMarkup (`{++# Heading`,
+ * `++}# Heading`, `{--- item`), by the parser's own reading of the rest of the
+ * line, with the lead's ranges; null where there is no lead or the rest is
+ * only paragraph text, which keeps the span inline (and whole) in its paragraph.
+ */
+function blockBehindLead(cx: BlockContext, line: Line) {
+  if (line.next !== OPEN_BRACE && !CLOSER_FIRST.has(line.next)) return null;
+  const lead = criticLead(line.text, line.pos);
+  if (!lead.length) return null;
+  const name = cx.parser.parse(line.text.slice(lead[lead.length - 1].to)).topNode.firstChild?.name ?? "";
+  return BEHIND_LEAD.test(name) ? { name, lead } : null;
+}
+
 export const criticMarkupParse: MarkdownConfig = {
   defineNodes: [...Object.values(NODE), "CriticMark"],
+  // A delimiter at the start of a line hides the line's block syntax, so a
+  // heading inside or just after a long suggestion read as a paragraph with a
+  // literal `#`. The lead becomes marks (a comment, a `CriticComment`), the
+  // line's base moves past it, and the block parsers read the rest.
+  parseBlock: [
+    {
+      name: "CriticLead",
+      after: "IndentedCode",
+      parse(cx, line) {
+        const found = blockBehindLead(cx, line);
+        if (!found) return false;
+        for (const { from, to, comment } of found.lead) {
+          const a = cx.lineStart + from;
+          const b = cx.lineStart + to;
+          cx.addElement(
+            comment
+              ? cx.elt("CriticComment", a, b, [cx.elt("CriticMark", a, a + 3), cx.elt("CriticMark", b - 3, b)])
+              : cx.elt("CriticMark", a, b),
+          );
+        }
+        line.moveBase(found.lead[found.lead.length - 1].to);
+        return null;
+      },
+      endLeaf: (cx, line) => INTERRUPTS.test(blockBehindLead(cx, line)?.name ?? ""),
+    },
+  ],
   parseInline: [
     {
       name: "CriticMarkup",

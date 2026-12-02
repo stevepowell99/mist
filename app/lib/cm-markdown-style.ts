@@ -1,5 +1,6 @@
 import { Decoration, type DecorationSet, ViewPlugin, type EditorView, type ViewUpdate } from "@codemirror/view";
 import { RangeSetBuilder } from "@codemirror/state";
+import { criticLead } from "./critic";
 
 /**
  * Discrete line styling for the markdown source editor: heading lines get a
@@ -61,7 +62,10 @@ function build(view: EditorView): DecorationSet {
       if (fmEnd && line.number <= fmEnd) {
         builder.add(line.from, line.from, frontmatterLine);
       } else if (!inFence.has(line.number)) {
-        const m = HEADING.exec(line.text);
+        // A heading behind leading CriticMarkup (`{++# Heading`) is still one,
+        // as the editor's parse reads it (`cm-markdown.ts`).
+        const lead = criticLead(line.text, 0);
+        const m = HEADING.exec(lead.length ? line.text.slice(lead[lead.length - 1].to) : line.text);
         if (m) builder.add(line.from, line.from, headingLine[m[1].length - 1]);
       }
       pos = line.to + 1;
