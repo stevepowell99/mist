@@ -356,7 +356,9 @@ export default function SlidesView({
         ref={setIframe}
         onLoad={onLoad}
         title="Slides preview"
-        sandbox="allow-scripts"
+        // allow-popups lets a link on a slide open in a new tab (openExternalLink),
+        // and escaping the sandbox lets the site it opens run as a normal page.
+        sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox"
         // allow + allowFullScreen let reveal's F key take the deck fullscreen from
         // inside the sandboxed iframe. Speaker notes are not here: the preview has
         // no navigable deck URL for reveal's notes window, so S is disabled in the

@@ -1177,7 +1177,7 @@ export function showHere(view: EditorView, range: Shown, at: number, head = at):
  * (`openAt`). At the pointer, as a context menu is; a click elsewhere, a key,
  * a scroll or an edit closes it. Where the text cannot be edited (Final or
  * Original) the click does nothing: a click never opens Split by itself
- * (Steve, 2 December 2026).
+ * (Steve, 2 December 2026). A click on a link in the component offers no menu.
  */
 const editMenus = new WeakMap<EditorView, () => void>();
 
@@ -1188,6 +1188,8 @@ function closeEditMenu(view: EditorView) {
 function offerEdit(view: EditorView, e: MouseEvent, range: Shown, at: number): void {
   closeEditMenu(view);
   if (!view.state.facet(EditorView.editable)) return;
+  // A press on a link follows the link (openExternalLink), with no menu over it.
+  if (e.target instanceof Element && e.target.closest("a[href]")) return;
   const menu = document.createElement("div");
   menu.className = "cm-sel-toolbar cm-lp-editmenu";
   menu.setAttribute("role", "menu");

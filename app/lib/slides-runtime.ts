@@ -1,4 +1,5 @@
 import { deckKeys } from "./deck-keys";
+import { openExternalLink } from "./external-links";
 
 /**
  * `.incremental`: each child of the marked box arrives on its own click, a list
@@ -176,6 +177,9 @@ var slideChangedHandler = function(){ try { parent.postMessage({ type: 'mist-sli
 // change slide, so the editor beside it can bring that slide back into view.
 // Bubble phase, so a control's own click has already moved the deck.
 if (EMBEDDED) document.addEventListener('click', function(){ try { parent.postMessage({ type: 'mist-deck-click', h: currentFlat() }, '*'); } catch (e) {} });
+// A link to another site opens in a new tab rather than replacing the deck (the
+// app's own rule, external-links.ts); the embedded iframe allows the popup.
+document.addEventListener('click', ${openExternalLink.toString()});
 
 // In-place rebuild: swap the .slides markup, then DESTROY and re-initialise
 // reveal, so the deck is rebuilt by the EXACT same path as a fresh load. Running
