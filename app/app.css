@@ -604,7 +604,29 @@ body {
   contain: layout paint;
   background: var(--slide-bg, #fff);
   color: var(--ink);
-  line-height: normal;
+  /* reveal's page (.reveal-viewport) sets line-height 1; the editor's
+     wrapping rules would otherwise reach the slide's words */
+  line-height: 1;
+  overflow-wrap: normal;
+  word-break: normal;
+}
+/* The deck's page has no Tailwind: its reset (lists without bullets, headings
+   without margins, block images) and its utilities, whose names a deck's
+   classes can share, are taken back off everything on the stage, which then
+   has only the browser's defaults, deck-base.css and the deck's theme. */
+@layer base {
+  .cm-lp-slide > .reveal *,
+  .cm-lp-slide > .reveal *::before,
+  .cm-lp-slide > .reveal *::after {
+    all: revert-layer;
+  }
+}
+@layer utilities {
+  .cm-lp-slide > .reveal *,
+  .cm-lp-slide > .reveal *::before,
+  .cm-lp-slide > .reveal *::after {
+    all: revert-layer;
+  }
 }
 .cm-lp-slide > .reveal > .slides,
 .cm-lp-slide > .reveal > .slides > section {
@@ -614,6 +636,10 @@ body {
 .cm-lp-slide > .reveal > .slides > section {
   display: block;
   overflow: hidden;
+}
+/* reveal.css's one rule for slide content */
+.cm-lp-slide > .reveal a {
+  position: relative;
 }
 /* The deck caps an image at 72vh of reveal's window, which is the stage's
    height; here the window is the browser's. */

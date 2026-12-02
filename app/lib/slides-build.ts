@@ -800,6 +800,12 @@ export function deckLiveCss(md: string, frontmatter = ""): string {
   return `${imports.join("\n")}\n${themeCss(fm)}\n.cm-lp-slide {\n${own.replace(importRe, "")}\n}`;
 }
 
+/** Whether a slide's text is only `<style>` blocks, which the deck takes out
+ *  before it splits slides, so it is no slide there. */
+export function onlyStyleBlocks(slideMd: string): boolean {
+  return slideMd.replace(STYLE_BLOCK_RE, "").trim() === "";
+}
+
 function extractStyleBlocks(md: string): { body: string; styles: string } {
   const blocks: string[] = [];
   const body = md.replace(STYLE_BLOCK_RE, (_m, css: string) => {

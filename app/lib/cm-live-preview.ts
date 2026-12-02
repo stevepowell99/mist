@@ -35,6 +35,7 @@ import {
   extractFooter,
   extractSlideNumber,
   isSlideDeck,
+  onlyStyleBlocks,
   slideSection,
   slideSpans,
   stripFrontmatter,
@@ -783,7 +784,9 @@ export function liveBlocks(
   const deck = isSlideDeck(text);
   if (deck) {
     const spans = slideSpans(body);
-    for (const s of spans) if (s.text.trim()) add(bodyOffset + s.from, bodyOffset + s.to, "slide");
+    for (const s of spans) {
+      if (s.text.trim()) add(bodyOffset + s.from, bodyOffset + s.to, onlyStyleBlocks(s.text) ? "hide" : "slide");
+    }
     // The `---` lines between slides draw nothing in a run of cards.
     for (let p = bodyOffset; p < text.length; ) {
       const end = lineEndAt(p);

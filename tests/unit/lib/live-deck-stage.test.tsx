@@ -101,6 +101,17 @@ describe("a deck's slide in Live view", () => {
     }
   });
 
+  it("draws no card for a <style> block before the first slide, as the deck has none", () => {
+    const view = mount("---\nformat: revealjs\n---\n\n<style>\n.reveal h2 { color: red; }\n</style>\n\n## First\n\ntext\n");
+    try {
+      const cards = view.dom.querySelectorAll(".cm-lp-slide");
+      expect(cards).toHaveLength(1);
+      expect(cards[0].querySelector("h2")?.textContent).toBe("First");
+    } finally {
+      view.destroy();
+    }
+  });
+
   it("keeps a hidden slide in view, dimmed, without the class that would hide it", () => {
     const view = mount("---\nformat: revealjs\n---\n\n## Spare {.hidden}\n\nnot shown in the deck\n");
     try {
