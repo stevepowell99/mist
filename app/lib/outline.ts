@@ -1,3 +1,5 @@
+import { criticSpans, markdownStart, plainCritic } from "~/lib/critic";
+
 /** A heading in the document, for the outline panel. */
 export interface OutlineItem {
   level: number;
@@ -52,7 +54,9 @@ export function sectionEnd(items: OutlineItem[], idx: number, textLength: number
 /**
  * Move the section starting at `srcIdx` so it sits at `dstPos` (a heading start
  * offset in the original text, or text.length to drop at the end). Returns the
- * new full text, or null for a no-op (dropping inside the section's own range).
+ * new full text, or null for a no-op (dropping inside the section's own range)
+ * and for a move that would cut a suggestion or comment in two, as moving a
+ * heading that opens or closes a long suggestion would.
  * Newlines are normalised so headings never end up joined onto one line.
  */
 export function moveSection(
@@ -64,6 +68,8 @@ export function moveSection(
   const srcStart = items[srcIdx].pos;
   const srcEnd = sectionEnd(items, srcIdx, text.length);
   if (dstPos >= srcStart && dstPos <= srcEnd) return null; // inside itself
+  const spans = criticSpans(text);
+  if ([srcStart, srcEnd, dstPos].some((p) => spans.some((s) => s.from < p && p < s.to))) return null;
   let block = text.slice(srcStart, srcEnd);
   if (!block.endsWith("\n")) block += "\n";
   const rest = text.slice(0, srcStart) + text.slice(srcEnd);
@@ -86,12 +92,15 @@ export function extractOutlineFromText(text: string): OutlineItem[] {
   // the preview's headings and needs the two to agree).
   let inFence = false;
   for (const line of text.split("\n")) {
-    if (/^\s*(```|~~~)/.test(line)) inFence = !inFence;
-    const m = inFence ? null : HEADING_RE.exec(line);
+    // A heading or fence behind leading CriticMarkup (`{++# Heading`) is still
+    // one, as the editor and the preview read it.
+    const own = line.slice(markdownStart(line));
+    if (/^\s*(```|~~~)/.test(own)) inFence = !inFence;
+    const m = inFence ? null : HEADING_RE.exec(own);
     if (m) {
       items.push({
         level: m[1].length,
-        title: headingTitle(m[2]),
+        title: headingTitle(plainCritic(m[2])),
         pos: offset,
         len: line.length,
         hidden: isHiddenHeading(line),

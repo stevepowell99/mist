@@ -34,6 +34,36 @@ describe("renderCriticHtml", () => {
       'x <span class="cm-deletion">a\nb</span><span class="cm-addition">c\nd</span> y',
     );
   });
+
+  it("opens a span after the block syntax of the line it opens", () => {
+    expect(renderCriticHtml("{++# Added heading++}")).toBe('# <span class="cm-addition">Added heading</span>');
+    expect(renderCriticHtml("{>>why<<}{--- item--}")).toBe('- <span class="cm-deletion">item</span>');
+    expect(renderCriticHtml("{~~## Old~>New~~}")).toBe(
+      '## <span class="cm-deletion">Old</span><span class="cm-addition">New</span>',
+    );
+    // A span inside a line's text stays where it is.
+    expect(renderCriticHtml("# A {++b++}")).toBe('# A <span class="cm-addition">b</span>');
+  });
+
+  it("wraps a suggestion over whole blocks in a div, so its heading and table stay blocks", () => {
+    const text = "Intro.\n\n{++# Mapping {#x}\n\n| a |\n|---|\n| 1 |\n\n++}# Positioning\n";
+    expect(renderCriticHtml(text)).toBe(
+      'Intro.\n\n<div class="cm-addition">\n\n# Mapping {#x}\n\n| a |\n|---|\n| 1 |\n\n</div>\n\n\n\n# Positioning\n',
+    );
+    expect(renderCriticHtml("Intro.\n\n{--- one\n- two--}\n\nEnd.")).toBe(
+      'Intro.\n\n<div class="cm-deletion">\n\n- one\n- two\n\n</div>\n\n\n\nEnd.',
+    );
+  });
+
+  it("keeps a span for a paragraph the suggestion only partly covers", () => {
+    expect(renderCriticHtml("Keep {++added\n\nmore\n\nend++} rest")).toBe(
+      'Keep <span class="cm-addition">added</span>\n\n<div class="cm-addition">\n\nmore\n\n</div>\n\n\n\n<span class="cm-addition">end</span> rest',
+    );
+    // Whole lines inside a paragraph are still part of it.
+    expect(renderCriticHtml("Line one\n{++added\nmore++}\nLine three")).toBe(
+      'Line one\n<span class="cm-addition">added\nmore</span>\nLine three',
+    );
+  });
 });
 
 describe("stripCritic", () => {

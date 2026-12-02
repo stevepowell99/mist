@@ -86,4 +86,12 @@ describe("fragmentIndexForOffset", () => {
     const d = "# S\n\n{--::: {.fragment}\ngone\n:::--}\n\nhere";
     expect(fragmentIndexForOffset(d, d.indexOf("here"))).toBe(-1);
   });
+
+  it("counts an added list as the deck shows it, the delimiters gone", () => {
+    // Read raw, the opener's own line is a paragraph, one fragment more than
+    // the deck shows.
+    const d = "# S {.incremental}\n\n{++\n- one\n- two\n++}\n- three";
+    expect(fragmentIndexForOffset(d, d.indexOf("two"))).toBe(1);
+    expect(fragmentIndexForOffset(d, d.indexOf("three"))).toBe(2);
+  });
 });

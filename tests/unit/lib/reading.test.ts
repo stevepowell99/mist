@@ -2,6 +2,7 @@
 import { describe, it, expect } from "vitest";
 import { EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
+import { forceParsing } from "@codemirror/language";
 import { applyChoice, droppedRanges, modeChoice, readingExt, readingView } from "~/lib/reading";
 import { editorMarkdown } from "~/lib/cm-markdown";
 import { criticMarkup } from "~/lib/cm-criticmarkup";
@@ -100,6 +101,8 @@ describe("Final and Original in Live view", () => {
       state: EditorState.create({ doc, extensions: [editorMarkdown(), criticMarkup, livePreview(), readingExt(view)] }),
       parent: document.body,
     });
+    // The first parse has a 20ms budget, which a busy test run can exceed.
+    forceParsing(ed, doc.length, 5000);
     try {
       return [...ed.contentDOM.children]
         .map((e) => (e.classList.contains("cm-line") ? e.textContent ?? "" : e.querySelector("table") ? "[table]" : null))

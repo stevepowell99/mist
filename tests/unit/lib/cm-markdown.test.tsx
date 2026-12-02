@@ -2,7 +2,7 @@
 import { describe, it, expect } from "vitest";
 import { EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
-import { syntaxTree } from "@codemirror/language";
+import { forceParsing, syntaxTree } from "@codemirror/language";
 import type { Tree } from "@lezer/common";
 import { editorMarkdown, editorParser } from "~/lib/cm-markdown";
 import { criticMarkup } from "~/lib/cm-criticmarkup";
@@ -136,6 +136,8 @@ describe("a substitution in Live view", () => {
       state: EditorState.create({ doc, extensions: [editorMarkdown(), criticMarkup, livePreview()] }),
       parent: document.body,
     });
+    // The first parse has a 20ms budget, which a busy test run can exceed.
+    forceParsing(view, doc.length, 5000);
     try {
       expect(syntaxTree(view.state).length).toBe(doc.length);
       // The class the live highlight gives strikethrough, read off the real one.

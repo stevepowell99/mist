@@ -22,6 +22,13 @@ describe("insertPosAnchors", () => {
     expect(out).toContain("const a = 1;\n\nconst b = 2;");
   });
 
+  it("reads a heading or list behind CriticMarkup as one", () => {
+    // The heading is a one-line block, so the paragraph under it gets its own
+    // marker; the loose list behind `{++` stays whole.
+    const md = "{++# Added\nBody.\n\n++}- one\n\n- two\n";
+    expect(positions(insertPosAnchors(md))).toEqual([0, md.indexOf("Body."), md.indexOf("++}- one")]);
+  });
+
   it("keeps a loose list whole, so a marker cannot split it into two lists", () => {
     const md = "- one\n\n- two\n\n- three\n";
     expect(positions(insertPosAnchors(md))).toEqual([0]);

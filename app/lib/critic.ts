@@ -61,6 +61,15 @@ export function criticLead(text: string, i: number): { from: number; to: number;
   }
 }
 
+/** Where the line starting at `i` has its own markdown: past the CriticMarkup
+ *  that opens it (`criticLead`). Every check that reads a line for a heading,
+ *  list item or fence reads from here, so `{++# Heading` and `++}# Heading` are
+ *  headings to it, as they are to the editor's parse (`cm-markdown.ts`). */
+export function markdownStart(text: string, i = 0): number {
+  const lead = criticLead(text, i);
+  return lead.length ? lead[lead.length - 1].to : i;
+}
+
 /** The span a match of `SPAN_RE` stands for, offset by `base`. */
 function spanOf(m: RegExpExecArray, base: number): CriticSpan {
   const from = base + m.index;
@@ -88,7 +97,7 @@ export function criticSpans(text: string, base = 0): CriticSpan[] {
 
 /** The span that opens at `i` in `text` and closes within it, or null; offset
  *  by `base`. The editor's markdown parse reads each paragraph's spans this way
- *  (`cm-critic-parse.ts`). */
+ *  (`cm-markdown.ts`). */
 export function criticSpanAt(text: string, i: number, base = 0): CriticSpan | null {
   SPAN_AT_RE.lastIndex = i;
   const m = SPAN_AT_RE.exec(text);
@@ -130,21 +139,105 @@ function rewriteSpans(text: string, render: (s: CriticSpan, inner: string) => st
   return out + text.slice(last);
 }
 
+/** A block's own syntax at the start of a line, which a span's HTML opens
+ *  after: a heading's hashes, a list marker, a quote's `>`. */
+const BLOCK_MARKER = /^ {0,3}(?:#{1,6}[ \t]+|[-*+][ \t]+|\d{1,9}[.)][ \t]+|>[ \t]?)/;
+/** A line that starts a block even straight after a line of a paragraph. */
+const BLOCK_START = /^ {0,3}(?:#{1,6}(?:[ \t]|$)|[-*+][ \t]|>|```|~~~)/;
+
+const lineStartOf = (text: string, p: number) => text.lastIndexOf("\n", p - 1) + 1;
+const lineEndOf = (text: string, p: number) => {
+  const n = text.indexOf("\n", p);
+  return n < 0 ? text.length : n;
+};
+
+/** `text[from, to)` as a span of class `cls`, opened after the block syntax of
+ *  its line when it starts the line's own markdown. */
+function inlineHtml(text: string, from: number, to: number, cls: string, atLineStart: boolean): string {
+  const marker = atLineStart ? BLOCK_MARKER.exec(text.slice(from, lineEndOf(text, from)))?.[0].length ?? 0 : 0;
+  const k = Math.min(marker, to - from);
+  return `${text.slice(from, from + k)}<span class="${cls}">${text.slice(from + k, to)}</span>`;
+}
+
+/**
+ * The HTML for addition, deletion or highlight `s`, of class `cls`. Within a
+ * block it is a span, opened after the block syntax of the line it opens, so
+ * `{++# Heading` is a heading holding an addition. Over whole blocks it is a
+ * `<div>` instead, with a blank line inside each tag so markdown still reads
+ * the blocks between them: a heading, table or list inside a long suggestion
+ * renders as itself. A paragraph the span starts or ends partway through, or
+ * that runs on from text outside it, keeps a span of its own.
+ */
+function blockSpanHtml(text: string, s: CriticSpan, cls: string): string {
+  const a = s.contentFrom;
+  const b = s.contentTo;
+  const lineEnd = (p: number) => lineEndOf(text, p);
+  const blank = (p: number, q: number) => text.slice(p, q).trim() === "";
+  const opensLine = markdownStart(text, lineStartOf(text, s.from)) >= a;
+  if (!text.slice(a, b).includes("\n")) return inlineHtml(text, a, b, cls, opensLine);
+
+  // The runs of non-blank lines in the content: its paragraphs and blocks.
+  const runs: { from: number; to: number }[] = [];
+  for (let p = a, prevBlank = true; ; p = lineEnd(p) + 1) {
+    const e = Math.min(lineEnd(p), b);
+    if (blank(p, e)) prevBlank = true;
+    else if (prevBlank) {
+      runs.push({ from: p, to: e });
+      prevBlank = false;
+    } else runs[runs.length - 1].to = e;
+    if (e >= b) break;
+  }
+  if (!runs.length) return text.slice(a, b);
+
+  // Whether the first run is a block of its own (it opens its line, after a
+  // blank line or as a block that ends a paragraph), and the last one likewise.
+  const line = lineStartOf(text, s.from);
+  const startsBlock = line === 0 || blank(lineStartOf(text, line - 1), line - 1) || BLOCK_START.test(text.slice(a, lineEnd(a)));
+  const last = runs[runs.length - 1];
+  const rest = text.slice(markdownStart(text, s.to), lineEnd(s.to));
+  let endsBlock: boolean;
+  if (lineStartOf(text, b) === b) {
+    endsBlock = (text.slice(last.to, b).match(/\n/g)?.length ?? 0) > 1 || rest.trim() === "" || BLOCK_START.test(rest);
+  } else {
+    const next = lineEnd(s.to) + 1;
+    endsBlock = rest.trim() === "" && (next > text.length || blank(next, lineEnd(next)) || BLOCK_START.test(text.slice(markdownStart(text, next), lineEnd(next))));
+  }
+  const lo = opensLine && startsBlock ? 0 : 1;
+  const hi = endsBlock ? runs.length : runs.length - 1;
+
+  let out = "";
+  let p = a;
+  runs.forEach((r, i) => {
+    out += text.slice(p, r.from);
+    if (i < lo || i >= hi) out += inlineHtml(text, r.from, r.to, cls, i > 0 || opensLine);
+    else {
+      // A div opens an HTML block only at a line's start.
+      if (i === lo) out += `${i === 0 && line !== s.from ? "\n" : ""}<div class="${cls}">\n\n`;
+      out += text.slice(r.from, r.to);
+      if (i === hi - 1) out += "\n\n</div>\n\n";
+    }
+    p = r.to;
+  });
+  return out + text.slice(p, b);
+}
+
 /** Replace the delimiters with styled spans, for HTML rendering (the preview).
- *  Comments are dropped; a substitution renders old + new, like the editor. */
+ *  Comments are dropped; a substitution renders old + new, like the editor. A
+ *  suggestion over whole blocks renders as a div around them (`blockSpanHtml`). */
 export function renderCriticHtml(text: string): string {
-  return rewriteSpans(text, (s, inner) => {
+  return rewriteSpans(text, (s) => {
     switch (s.type) {
       case "addition":
-        return `<span class="cm-addition">${inner}</span>`;
+        return blockSpanHtml(text, s, "cm-addition");
       case "deletion":
-        return `<span class="cm-deletion">${inner}</span>`;
+        return blockSpanHtml(text, s, "cm-deletion");
       case "substitution": {
-        const { old, replacement } = subParts(text, s);
-        return `<span class="cm-deletion">${old}</span><span class="cm-addition">${replacement}</span>`;
+        const opensLine = markdownStart(text, lineStartOf(text, s.from)) >= s.contentFrom;
+        const { replacement } = subParts(text, s);
+        return `${inlineHtml(text, s.contentFrom, s.sep!.from, "cm-deletion", opensLine)}<span class="cm-addition">${replacement}</span>`;
       }
       case "highlight":
-        return `<span class="cm-highlight">${inner}</span>`;
+        return blockSpanHtml(text, s, "cm-highlight");
       case "comment":
         return "";
     }
@@ -203,6 +296,19 @@ export function stripCritic(text: string, view: "final" | "original" = "final"):
   return cleanPieces(text, view)
     .map((p) => text.slice(p.from, p.to))
     .join("");
+}
+
+/** `text` as Final reads it, with any delimiter left unpaired dropped too, as
+ *  in a line cut from a span that runs on past it (an outline heading's title). */
+export function plainCritic(text: string): string {
+  const clean = stripCritic(text);
+  let out = "";
+  for (let i = 0; i < clean.length; ) {
+    const len = isCriticOpenerAt(clean, i) ? 3 : criticCloserLength(clean, i);
+    if (len) i += len;
+    else out += clean[i++];
+  }
+  return out;
 }
 
 /** A document's text with its suggestions shown as the view asks: HTML spans

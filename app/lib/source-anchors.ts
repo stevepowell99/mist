@@ -27,12 +27,26 @@
  * markdown parser, so it never joins the paragraph after it.
  */
 
+import { markdownStart } from "~/lib/critic";
+
 /** Hides the markers. They are read through the element that follows them. */
 export const POS_ANCHOR_CSS = ".preview br[data-pos]{display:none}";
+
+/** The block a marker stands before: the element after it in reading order,
+ *  which is outside its parent when the marker ends one (a suggestion over
+ *  whole blocks renders as a div, `renderCriticHtml`, and the block after the
+ *  suggestion gets its marker inside it). */
+export function anchoredBlock(marker: Element, root: Element): Element | null {
+  let block = marker.nextElementSibling;
+  for (let up = marker.parentElement; !block && up && up !== root; up = up.parentElement) block = up.nextElementSibling;
+  return block;
+}
 
 const FENCE = /^ {0,3}(```+|~~~+)/;
 const LIST = /^ {0,3}(?:[-*+][ \t]|\d{1,9}[.)][ \t])/;
 const HEADING = /^ {0,3}#{1,6}(\s|$)/;
+/** A line's own markdown, past any CriticMarkup that opens it. */
+const own = (line: string) => line.slice(markdownStart(line));
 
 /**
  * Insert a `<br data-pos="N">` marker before each top-level block of `md`.
@@ -66,13 +80,13 @@ export function insertPosAnchors(md: string, base = 0): string {
 
     mark(i);
 
-    const fence = lines[i].match(FENCE);
+    const fence = own(lines[i]).match(FENCE);
     if (fence) {
       const close = new RegExp(`^ {0,3}${fence[1][0] === "`" ? "```" : "~~~"}`);
       out.push(lines[i]);
       i++;
       while (i < lines.length) {
-        const closed = close.test(lines[i]);
+        const closed = close.test(own(lines[i]));
         out.push(lines[i]);
         i++;
         if (closed) break;
@@ -82,21 +96,21 @@ export function insertPosAnchors(md: string, base = 0): string {
 
     // A list is ONE block even when its items are separated by blank lines: a
     // marker dropped between two items would end the list and start a new one.
-    const isList = LIST.test(lines[i]);
+    const isList = LIST.test(own(lines[i]));
     while (i < lines.length) {
       const line = lines[i];
       if (line.trim() === "") {
         let j = i;
         while (j < lines.length && lines[j].trim() === "") j++;
-        const loose = isList && j < lines.length && (LIST.test(lines[j]) || /^\s{2,}\S/.test(lines[j]));
+        const loose = isList && j < lines.length && (LIST.test(own(lines[j])) || /^\s{2,}\S/.test(lines[j]));
         if (!loose) break;
         for (; i < j; i++) out.push(lines[i]);
         continue;
       }
-      if (FENCE.test(line)) break; // the fence is its own block, with its own anchor
+      if (FENCE.test(own(line))) break; // the fence is its own block, with its own anchor
       out.push(line);
       i++;
-      if (HEADING.test(line)) break; // a heading is a one-line block
+      if (HEADING.test(own(line))) break; // a heading is a one-line block
     }
   }
 

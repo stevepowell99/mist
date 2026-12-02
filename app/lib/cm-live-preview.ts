@@ -28,7 +28,7 @@ import { editorParser } from "./cm-markdown";
 import { tags } from "@lezer/highlight";
 import type { SyntaxNode, SyntaxNodeRef, Tree } from "@lezer/common";
 import { MERMAID_START, runMermaid } from "./mermaid";
-import { criticSpans, type CriticSpan } from "./critic";
+import { criticSpans, markdownStart, type CriticSpan } from "./critic";
 import { CALLOUT_ALIAS, divFence, isSlideDeck, slideSpans, stripFrontmatter } from "./slides-build";
 import { slideLiveHtml } from "./slide-thumb";
 import { sizeTables } from "./table-size";
@@ -644,7 +644,7 @@ export function slideParts(text: string, sel: readonly { from: number; to: numbe
         continue;
       }
       // A heading is one line; anything else may be a paragraph the next line continues.
-      inPara = !/^ {0,3}#{1,6}(\s|$)/.test(line);
+      inPara = !/^ {0,3}#{1,6}(\s|$)/.test(line.slice(markdownStart(line)));
       i++;
     }
   };

@@ -52,6 +52,7 @@ import DocNavbar from "~/components/DocNavbar";
 import BackToLive from "~/components/BackToLive";
 import { useOutlineOpen } from "~/lib/outline-open";
 import { deckSlideLayout, fileTitle } from "~/lib/slides-build";
+import { anchoredBlock } from "~/lib/source-anchors";
 
 // useLayoutEffect on the client (so scroll is restored before paint, no flash),
 // useEffect on the server (avoids the SSR warning).
@@ -770,7 +771,7 @@ function DocumentLayout({ id, local, initialLive }: { id: string; local: boolean
 
       const pts: { pos: number; y: number }[] = [{ pos: 0, y: 0 }];
       for (const marker of Array.from(pv.querySelectorAll<HTMLElement>("br[data-pos]"))) {
-        const block = marker.nextElementSibling;
+        const block = anchoredBlock(marker, pv);
         if (!block) continue;
         const pos = Number(marker.dataset.pos);
         const y = offsetIn(block, pv);

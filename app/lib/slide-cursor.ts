@@ -1,4 +1,5 @@
-import { classesFrom, deckSlideLayout, firstContentLine, slideSpans, slideTitle, stripFrontmatter, type DeckSlide } from "./slides-build";
+import { cleanPieces } from "./critic";
+import { classesFrom, deckSlideLayout, slideSpans, slideTitle, stripFrontmatter, type DeckSlide } from "./slides-build";
 
 /**
  * Two ways of counting slides, kept apart on purpose:
@@ -85,7 +86,12 @@ export function fragmentIndexForOffset(md: string, offset: number, layout = deck
   if (!slide || slide.hidden) return -1;
   const slideStart = slide.start;
   if (offset <= slideStart) return -1;
-  const prefix = md.slice(slideStart, offset).replace(/\{--[\s\S]*?--\}/g, "");
+  // The slide's text up to the cursor as the deck shows it, every suggestion
+  // accepted (`slides-build` renders `stripCritic`), read whole so a span the
+  // cursor sits inside still pairs.
+  const prefix = cleanPieces(md)
+    .map((p) => md.slice(Math.max(p.from, slideStart), Math.min(p.to, offset)))
+    .join("");
   const explicit = prefix.match(/\.fragment\b/g)?.length ?? 0;
   return explicit + incrementalFragmentCount(prefix) - 1;
 }

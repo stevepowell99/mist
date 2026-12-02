@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { isHiddenHeading, headingTitle, toggleHiddenText } from "~/lib/outline";
+import { extractOutlineFromText, headingTitle, isHiddenHeading, moveSection, toggleHiddenText } from "~/lib/outline";
 
 describe("outline hide/unhide", () => {
   it("detects hidden headings", () => {
@@ -33,5 +33,30 @@ describe("outline hide/unhide", () => {
   it("round-trips hide then unhide", () => {
     const orig = "## Slide {.center}";
     expect(toggleHiddenText(toggleHiddenText(orig))).toBe(orig);
+  });
+});
+
+describe("headings behind CriticMarkup", () => {
+  const text = "# Intro\n\n{++# Mapping three ways {#x}\n\nBody.\n\n++}# Positioning\n\n{++## Added++}\n";
+
+  it("lists a heading that opens or closes a suggestion, titled as Final reads it", () => {
+    const items = extractOutlineFromText(text);
+    expect(items.map((i) => [i.level, i.title])).toEqual([
+      [1, "Intro"],
+      [1, "Mapping three ways"],
+      [1, "Positioning"],
+      [2, "Added"],
+    ]);
+    // The item still covers its whole line, for hide and unhide.
+    expect(text.slice(items[2].pos, items[2].pos + items[2].len)).toBe("++}# Positioning");
+  });
+
+  it("refuses a move that would cut a suggestion in two", () => {
+    const items = extractOutlineFromText(text);
+    expect(moveSection(items, text, 1, 0)).toBeNull(); // Mapping's section ends inside its own addition
+    expect(moveSection(items, text, 2, 0)).toBeNull(); // Positioning's starts inside it
+    expect(moveSection(items, text, 3, items[2].pos)).toBeNull(); // dropping inside it
+    const moved = moveSection(items, text, 3, 0);
+    expect(moved?.startsWith("{++## Added++}\n# Intro")).toBe(true);
   });
 });
