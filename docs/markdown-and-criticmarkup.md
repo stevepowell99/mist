@@ -156,10 +156,10 @@ Preview converts these to inline APA and lists every cited work under a Referenc
 
 ### The reference library
 
-Citations resolve against a BibTeX file in Google Drive (`app/routes/drive.bib.ts`). Resolution order:
+Citations resolve against BibTeX files in Google Drive (`findBibText`, `app/lib/bib.server.ts`). A room reads its library through `/docs/:id/bib`, which admits whoever the document admits, signed in or not; the local editor reads its file's through `/drive/bib`. Resolution order:
 
-1. Any explicit `bibliography:` frontmatter path, resolved relative to the document's Drive folder (honoured first, so a deck can point at its library directly).
-2. Otherwise a folder walk: starting at the document's folder and walking up to six ancestor folders, each folder and its `assets/` subfolder is checked for any `.bib`. Every `.bib` at the first level that has one is merged.
+1. Any explicit `bibliography:` frontmatter path to a `.bib` file, resolved relative to the document's Drive folder (honoured first, so a deck can point at its library directly). A path to any other kind of file is ignored.
+2. Otherwise a folder walk: starting at the document's folder and walking up to six ancestor folders, each folder and its `assets/` subfolder is checked for any `.bib`. Every `.bib` found on the way up is merged; where two hold the same key, the nearer copy wins.
 
 A document with no reachable `.bib` has no library, so its citations render with the key and `n.d.` in place of the author and year.
 

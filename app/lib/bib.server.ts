@@ -27,7 +27,9 @@ async function bibsInFolder(token: string, folderId: string): Promise<string[]> 
 /**
  * The BibTeX library for a document in `folderId`, as raw text ("" when there is
  * none). The document's own `bibliography:` paths are honoured first, resolved
- * relative to its folder like css: and images. Failing those, it walks UP from
+ * relative to its folder like css: and images. Only a path to a .bib file is
+ * read: a relative path can climb to any file the relay's Drive holds, and the
+ * paths come from whoever asks. Failing those, it walks UP from
  * the folder, checking each ancestor and its `assets/` subfolder, because a
  * library is rarely kept beside the document. Every `.bib` on the way up is
  * merged, not just the nearest level's: a small hand-kept bib near a document
@@ -45,7 +47,7 @@ export async function findBibText(
 ): Promise<string> {
   let bibIds: string[] = [];
 
-  for (const p of paths.filter(Boolean)) {
+  for (const p of paths.filter(isBib)) {
     try {
       // An absolute local path is allowed, and is the only thing that works for
       // a repo whose library lives outside it: the folder walk only climbs the

@@ -602,13 +602,13 @@ export function DocumentProvider({
     let cancelled = false;
     (async () => {
       // Resolve the doc's `bibliography:` paths if it has them, else find a .bib
-      // in the doc's folder (or assets/), walking up.
+      // in the doc's folder (or assets/), walking up. Gated like the document, so
+      // a visitor admitted without signing in gets it too.
       if (!drive.folderId) return;
-      const q = bibKey
-        ? bibKey.split("|").filter(Boolean).map((p) => `&path=${encodeURIComponent(p)}`).join("")
-        : "";
+      const q = new URLSearchParams({ k: docKey ?? "" });
+      for (const p of bibKey.split("|").filter(Boolean)) q.append("path", p);
       try {
-        const res = await fetch(`/drive/bib?folder=${encodeURIComponent(drive.folderId)}${q}`);
+        const res = await fetch(`/docs/${encodeURIComponent(docId)}/bib?${q}`);
         if (res.ok && !cancelled) setBibLib(parseBib(await res.text()));
       } catch {
         // no library available
@@ -617,7 +617,7 @@ export function DocumentProvider({
     return () => {
       cancelled = true;
     };
-  }, [drive, bibKey]);
+  }, [drive, bibKey, docId, docKey]);
 
   const togglePreview = useCallback(() => {
     setPreviewToggled((v) => !v);

@@ -5,10 +5,11 @@ import { openDriveRequest } from "~/lib/drive-access.server";
 import { findBibText } from "~/lib/bib.server";
 
 /**
- * The BibTeX library for a Drive-backed doc (see `findBibText`). Gated by
- * sign-in but NOT by per-file folder sharing: the bib is incidental to a doc the
- * user already opened, and in Drive a file can be shared without its parent
- * folder, so a folder check would wrongly deny it.
+ * The BibTeX library for a folder (see `findBibText`), which the local editor
+ * reads for its file; a room reads its own through /docs/:id/bib, gated like the
+ * document. Gated by sign-in but NOT by per-file folder sharing: the bib is
+ * incidental to a doc the user already opened, and in Drive a file can be
+ * shared without its parent folder, so a folder check would wrongly deny it.
  */
 export async function loader({ request, context }: Route.LoaderArgs) {
   const { env } = getCloudflare(context);

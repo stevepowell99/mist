@@ -12,6 +12,7 @@ export default [
   route("local/helper", "routes/local.helper.ts"),
   route("docs/:id", "routes/docs.$id.tsx"),
   route("docs/:id/folder", "routes/docs.$id.folder.ts"),
+  route("docs/:id/bib", "routes/docs.$id.bib.ts"),
   route("slides/:id", "routes/slides.$id.tsx"),
   route("slides/:id/pdf", "routes/slides.$id.pdf.ts"),
   route("print/:id", "routes/print.$id.tsx"),
