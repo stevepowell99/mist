@@ -236,15 +236,14 @@ function collect(tree: Tree, ctx: Ctx, from: number, to: number): HideRange[] {
           if (parent.name === "InlineCode" && inline(parent)) add(n.from, n.to);
           return;
         case "Link": {
-          // A Pandoc span, `[words]{.teal}`, which the parser reads as a link
-          // label: its words are text, not a link, so they lose the link colour.
-          // A bare `[words]` (a footnote mark, an uncited `[@key]`) is printed as
-          // written on the reader's page, so it keeps its brackets, in ink.
+          // Only a link to somewhere takes the link colour. The parser also reads
+          // a Pandoc span, `[words]{.teal}`, and a bare `[words]` (a footnote
+          // mark, an uncited `[@key]`) as links; their words are text, so they
+          // keep the colour of the line they sit in, on whatever page that is.
           const marks = n.node.getChildren("LinkMark");
-          if (!n.node.getChild("URL") && marks.length >= 2 && ctx.read(n.to, n.to + 1) === "{") {
-            add(marks[0].to, marks[1].from, { mark: "cm-lp-span" });
-          } else if (bareLabel(n.node, ctx)) {
-            add(n.from, n.to, { mark: "cm-lp-span" });
+          const span = !n.node.getChild("URL") && ctx.read(n.to, n.to + 1) === "{";
+          if (marks.length >= 2 && !span && !bareLabel(n.node, ctx)) {
+            add(marks[0].to, marks[1].from, { mark: "cm-lp-link" });
           }
           return;
         }
@@ -1370,7 +1369,6 @@ const liveHighlight = HighlightStyle.define([
   { tag: tags.emphasis, fontStyle: "italic" },
   { tag: tags.strikethrough, textDecoration: "line-through" },
   { tag: tags.monospace, fontFamily: "var(--font-mono)", fontSize: "0.9em" },
-  { tag: tags.link, color: "var(--color-coral)" },
   { tag: tags.url, color: "var(--color-muted)" },
 ]);
 

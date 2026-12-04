@@ -42,6 +42,13 @@ describe("live view hides the inline marks", () => {
     expect(hidden("See [the plan](https://example.com/x) for detail.\n")).toEqual(["[", "](https://example.com/x)"]);
   });
 
+  it("gives a link's words, and only those, the link colour", () => {
+    const text = "See [the plan](https://example.com/x) and [the notes](https://example.com/n \"Notes\").\n";
+    const links = hideRanges(text).filter((r) => r.show && "mark" in r.show);
+    expect(links.map((r) => text.slice(r.from, r.to))).toEqual(["the plan", "the notes"]);
+    expect(links.every((r) => (r.show as { mark: string }).mark === "cm-lp-link")).toBe(true);
+  });
+
   it("merges touching hidden marks into one range", () => {
     expect(hidden("A _**both**_ word.\n")).toEqual(["_**", "**_"]);
   });
@@ -88,17 +95,15 @@ describe("live view hides the inline marks", () => {
   it("hides Pandoc attributes and a span's brackets", () => {
     expect(hidden("### Our approach {.rounded}\n")).toEqual(["### ", " {.rounded}".trim()]);
     expect(hidden("A [word]{.yellow .hl} here.\n")).toEqual(["[", "]{.yellow .hl}"]);
-    // Its words are text, not a link.
-    const span = hideRanges("A [word]{.yellow} here.\n").find((r) => r.show && "mark" in r.show);
-    expect(span?.show).toEqual({ mark: "cm-lp-span" });
+    // Its words are text, not a link: they keep the line's colour.
+    expect(hideRanges("A [word]{.yellow} here.\n").filter((r) => r.show && "mark" in r.show)).toEqual([]);
   });
 
-  it("keeps a bare [label]'s brackets, since the reader's page prints them, in ink", () => {
+  it("keeps a bare [label]'s brackets, since the reader's page prints them, as text", () => {
     const text = "A mark[^1], a [!tip]-free line and an uncited [@key].\n";
     expect(hidden(text)).toEqual([]);
-    const spans = hideRanges(text).filter((r) => r.show && "mark" in r.show);
-    // A footnote mark is not a link to the parser at all, so it needs nothing.
-    expect(spans.map((r) => text.slice(r.from, r.to))).toEqual(["[!tip]", "[@key]"]);
+    // Not links, so they take the line's colour rather than the link colour.
+    expect(hideRanges(text).filter((r) => r.show && "mark" in r.show)).toEqual([]);
   });
 
   it("hides an escape's backslash and inline HTML tags, and shows an entity as its character", () => {

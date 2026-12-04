@@ -471,20 +471,14 @@ body {
   max-height: 24rem;
   margin: 0.35em 0;
 }
-/* A wikilink shows the words it points at, coloured like a link, and a citation
-   shows the reference it stands for. */
+/* A link's words, and a wikilink's, take the link colour; a citation shows the
+   reference it stands for. */
+.cm-lp-link,
 .cm-lp-wikilink {
   color: var(--color-coral);
 }
 .cm-lp-cite {
   color: var(--color-muted);
-}
-/* A Pandoc span's words, `[words]{.teal}`, which the parser reads as a link
-   label and colours as one: they are text, in the document theme's ink, which
-   stays dark on a light page when the app itself is in its dark theme. */
-.cm-lp-span,
-.cm-lp-span * {
-  color: var(--ink, var(--color-ink)) !important;
 }
 
 /* Drawn blocks (a table, a diagram, a code block, a rule, a document's divs and
