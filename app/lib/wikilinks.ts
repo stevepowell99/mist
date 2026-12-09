@@ -13,6 +13,37 @@ export function wikiLinkDisplay(inner: string): string {
   return (alias ?? target.split("#")[0]).trim();
 }
 
+/** A wikilink as the editor reads it, in absolute positions: the whole
+ *  `[[target|alias]]`, its target, and its alias when it has one. */
+export interface WikiSpan {
+  from: number;
+  to: number;
+  /** `![[...]]`, an embed. */
+  embed: boolean;
+  target: { from: number; to: number };
+  alias: { from: number; to: number } | null;
+}
+
+/** Every wikilink in `text`, one line each, at `base` plus its offset: what
+ *  Live view hides and styles, and what the link under the caret finds. */
+export function wikiLinkSpans(text: string, base = 0): WikiSpan[] {
+  const out: WikiSpan[] = [];
+  for (const m of text.matchAll(/(!?)\[\[([^\]|\n]+?)(?:\|([^\]\n]*))?\]\]/g)) {
+    const from = base + (m.index ?? 0);
+    const to = from + m[0].length;
+    const targetFrom = from + m[1].length + 2;
+    const targetTo = targetFrom + m[2].length;
+    out.push({
+      from,
+      to,
+      embed: m[1] === "!",
+      target: { from: targetFrom, to: targetTo },
+      alias: m[3] === undefined ? null : { from: to - 2 - m[3].length, to: to - 2 },
+    });
+  }
+  return out;
+}
+
 // Garden notes publish at a short permalink taken from a trailing ((id)) in the
 // title, e.g. "005 ... ((minimalist))" is served at <site>/minimalist/.
 const PAGE_ID_RE = /\(\(([^)]+)\)\)/;

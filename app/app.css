@@ -448,7 +448,8 @@ body {
   font-family: var(--font-sans, system-ui);
   font-size: 0.85rem;
 }
-.cm-lp-linktip a {
+.cm-lp-linktip a,
+.cm-lp-linktip span {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

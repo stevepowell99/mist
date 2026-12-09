@@ -1,6 +1,7 @@
 import { findClusterBreak } from "@codemirror/state";
 import type { SyntaxNode, Tree } from "@lezer/common";
 import { criticSpans } from "./critic";
+import { wikiLinkSpans } from "./wikilinks";
 import type { HideRange } from "./cm-live-preview";
 
 /**
@@ -351,13 +352,34 @@ export function copyText(text: string, tree: Tree, from: number, to: number): st
   return head + body + tail;
 }
 
-/** The link the caret is in, with where its URL sits. */
-export function linkAt(text: string, tree: Tree, pos: number): { from: number; to: number; url: string; urlFrom: number } | null {
+/** The link the caret is in, with where its address sits: a markdown link's
+ *  URL (inside any angle brackets), or a wikilink's target (`wiki`), which the
+ *  markdown parser reads as a bare label with no URL. */
+export function linkAt(
+  text: string,
+  tree: Tree,
+  pos: number,
+): { from: number; to: number; url: string; urlFrom: number; wiki?: true } | null {
+  const lineFrom = text.lastIndexOf("\n", pos - 1) + 1;
+  const nl = text.indexOf("\n", pos);
+  for (const w of wikiLinkSpans(text.slice(lineFrom, nl < 0 ? text.length : nl), lineFrom)) {
+    if (w.embed || pos <= w.from || pos > w.to || inCodeAt(tree, w.from)) continue;
+    return { from: w.from, to: w.to, url: text.slice(w.target.from, w.target.to), urlFrom: w.target.from, wiki: true };
+  }
   for (let n: SyntaxNode | null = tree.resolveInner(pos, -1); n; n = n.parent) {
     if (n.name !== "Link") continue;
     const url = n.getChild("URL");
     if (!url) return null;
-    return { from: n.from, to: n.to, url: text.slice(url.from, url.to).replace(/^<|>$/g, ""), urlFrom: url.from };
+    const angled = text[url.from] === "<";
+    return { from: n.from, to: n.to, url: text.slice(url.from, url.to).replace(/^<|>$/g, ""), urlFrom: url.from + (angled ? 1 : 0) };
   }
   return null;
+}
+
+/** Whether `pos` is in code, where markdown's characters are content. */
+export function inCodeAt(tree: Tree, pos: number): boolean {
+  for (let n: SyntaxNode | null = tree.resolveInner(pos, 1); n; n = n.parent) {
+    if (/^(FencedCode|CodeBlock|CodeText|InlineCode)$/.test(n.name)) return true;
+  }
+  return false;
 }

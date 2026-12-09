@@ -53,6 +53,7 @@ import {
   breakOutside,
   copyText,
   deleteForwardAt,
+  inCodeAt,
   keepMarks,
   linkAt,
   safeInsert,
@@ -60,6 +61,7 @@ import {
   type LiveModel,
 } from "./live-edit";
 import { closeTagEnd } from "./html-tags";
+import { wikiLinkSpans } from "./wikilinks";
 import { wrap } from "./cm-shortcuts";
 import CATALOGUE from "~/styles/classes.json";
 
@@ -336,12 +338,7 @@ function collect(tree: Tree, ctx: Ctx, from: number, to: number): HideRange[] {
   // Several things the parser gives no node for, so they are read off the text.
   // All of them skip code, where the same characters are content.
   const slice = ctx.read(from, to);
-  const inCode = (pos: number) => {
-    for (let n: SyntaxNodeRef | null = tree.resolveInner(pos, 1); n; n = n.node.parent) {
-      if (/^(FencedCode|CodeBlock|CodeText|InlineCode)$/.test(n.name)) return true;
-    }
-    return false;
-  };
+  const inCode = (pos: number) => inCodeAt(tree, pos);
 
   // Constructs the markdown parser reads as something else own their characters
   // outright: inside `[[a wikilink]]` or `[@a citation]` the parser sees a link
@@ -372,12 +369,13 @@ function collect(tree: Tree, ctx: Ctx, from: number, to: number): HideRange[] {
   // Obsidian's embed, `![[picture.png]]` or `![[picture.png|alt]]`, which the
   // markdown parser does not know: only an image target becomes a picture, so
   // `![[a note]]` stays a wikilink.
-  for (const m of slice.matchAll(/!\[\[([^\]|\n]+?)(?:\|([^\]\n]*))?\]\]/g)) {
-    const start = from + (m.index ?? 0);
-    if (!/\.(png|jpe?g|gif|webp|svg|avif)$/i.test(m[1].trim())) continue;
-    if (inCode(start)) continue;
-    claimed.push({ from: start, to: start + m[0].length });
-    add(start, start + m[0].length, { image: { alt: m[2] ?? "", src: m[1].trim() } });
+  const wikis = wikiLinkSpans(slice, from).filter((w) => !inCode(w.from));
+  for (const w of wikis) {
+    if (!w.embed) continue;
+    const src = ctx.read(w.target.from, w.target.to).trim();
+    if (!/\.(png|jpe?g|gif|webp|svg|avif)$/i.test(src)) continue;
+    claimed.push({ from: w.from, to: w.to });
+    add(w.from, w.to, { image: { alt: w.alias ? ctx.read(w.alias.from, w.alias.to) : "", src } });
   }
 
   // The Garden's own callout block: a `--{.tip}` line, content, then a `--`.
@@ -403,17 +401,16 @@ function collect(tree: Tree, ctx: Ctx, from: number, to: number): HideRange[] {
   // Obsidian's wikilink, `[[target]]` or `[[target|the words to show]]`: the
   // brackets and the target go, leaving the words a reader is meant to read,
   // styled as a link. The image embed above has already claimed any `![[...]]`.
-  for (const m of slice.matchAll(/(!?)\[\[([^\]|\n]+?)(?:\|([^\]\n]*))?\]\]/g)) {
-    const start = from + (m.index ?? 0);
-    if (m[1] || inCode(start)) continue;
-    claimed.push({ from: start, to: start + m[0].length });
-    const end = start + m[0].length;
+  // The target is edited from the link's tooltip (`linkTooltip`).
+  for (const w of wikis) {
+    if (w.embed) continue;
+    claimed.push({ from: w.from, to: w.to });
     // With an alias, everything up to it goes (`[[target|`); without one, the
     // target itself is what a reader reads, so only the brackets go.
-    const shownFrom = m[3] === undefined ? start + 2 : end - 2 - m[3].length;
-    add(start, shownFrom);
-    add(shownFrom, end - 2, { mark: "cm-lp-wikilink" });
-    add(end - 2, end); // `]]`
+    const shownFrom = w.alias ? w.alias.from : w.target.from;
+    add(w.from, shownFrom);
+    add(shownFrom, w.to - 2, { mark: "cm-lp-wikilink" });
+    add(w.to - 2, w.to); // `]]`
   }
 
   // A footnote, `[^1]` and its `[^1]:` definition. Nothing here renders
@@ -1946,7 +1943,8 @@ const liveCopy = EditorView.clipboardOutputFilter.of((text, state) => {
  * A link under the caret shows its address above it, to follow in a new tab or
  * to edit, which shows the link as written in place with its address selected
  * (`showHere`): Live view never shows a URL in the text otherwise, so this is
- * where it is read.
+ * where it is read. A wikilink's address is its target, a page name with no
+ * URL to follow, so it shows as text.
  */
 function linkTooltip(state: EditorState): Tooltip | null {
   const sel = state.selection.main;
@@ -1959,18 +1957,20 @@ function linkTooltip(state: EditorState): Tooltip | null {
     create: (view) => {
       const dom = document.createElement("div");
       dom.className = "cm-lp-linktip";
-      const a = document.createElement("a");
-      a.href = link.url;
-      a.target = "_blank";
-      a.rel = "noopener noreferrer";
+      const a = document.createElement(link.wiki ? "span" : "a");
+      if (a instanceof HTMLAnchorElement) {
+        a.href = link.url;
+        a.target = "_blank";
+        a.rel = "noopener noreferrer";
+      }
       a.textContent = link.url;
+      a.title = link.url;
       const edit = document.createElement("button");
       edit.type = "button";
       edit.textContent = "Edit link";
       edit.addEventListener("mousedown", (e) => {
         e.preventDefault();
-        const start = link.urlFrom + (view.state.sliceDoc(link.urlFrom, link.urlFrom + 1) === "<" ? 1 : 0);
-        showHere(view, { from: link.from, to: link.to }, start, start + link.url.length);
+        showHere(view, { from: link.from, to: link.to }, link.urlFrom, link.urlFrom + link.url.length);
       });
       dom.appendChild(a);
       dom.appendChild(edit);

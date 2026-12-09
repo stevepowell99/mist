@@ -252,6 +252,28 @@ describe("the link under the caret", () => {
     });
     expect(linkAt(text, parse(text), 1)).toBeNull();
   });
+
+  it("finds a wikilink and its target, with or without an alias", () => {
+    const text = "In [[882 Granularity, chunking ((granularity))|an example from our paper]], and [[Plain page]].\n";
+    const target = "882 Granularity, chunking ((granularity))";
+    expect(linkAt(text, parse(text), text.indexOf("example"))).toEqual({
+      from: 3,
+      to: text.indexOf(", and"),
+      url: target,
+      urlFrom: text.indexOf(target),
+      wiki: true,
+    });
+    const plain = linkAt(text, parse(text), text.indexOf("Plain") + 2);
+    expect(plain && text.slice(plain.urlFrom, plain.urlFrom + plain.url.length)).toBe("Plain page");
+    expect(linkAt(text, parse(text), 3)).toBeNull();
+    expect(linkAt("`[[not a link]]`", parse("`[[not a link]]`"), 5)).toBeNull();
+  });
+
+  it("selects inside an angle-bracketed address", () => {
+    const text = "See [x](<a b.md>) now.";
+    const link = linkAt(text, parse(text), 5);
+    expect(link && text.slice(link.urlFrom, link.urlFrom + link.url.length)).toBe("a b.md");
+  });
 });
 
 describe("a line break at a span's edge (breakOutside)", () => {
