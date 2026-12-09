@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { EditorState } from "@codemirror/state";
-import { editCaret, hideRanges, liveBlocks, livePreview } from "~/lib/cm-live-preview";
+import { boxAt, editCaret, hideRanges, liveBlocks, livePreview } from "~/lib/cm-live-preview";
 
 /** The caret an edit left at `pos`, as the shown stretch. */
 const at = (pos: number) => ({ from: pos, to: pos });
@@ -261,6 +261,21 @@ describe("live view draws the blocks", () => {
     ]);
     expect(boxes[0].style).toContain("--box-fill:var(--c-yellow-pale)");
     expect(boxes[0].style).toContain("--box-bar:var(--c-yellow)");
+  });
+
+  it("offers a box's classes to the caret anywhere inside it (boxAt)", () => {
+    const text = "Intro.\n\n::: {.panel .yellow .light}\n**Note** this.\n\n- a point\n:::\n\nAfter.\n";
+    const { boxes } = liveBlocks(text, markdownLanguage.parser.parse(text));
+    const h = boxAt(boxes, text, text.indexOf("a point") + 2);
+    expect(h).toMatchObject({ kind: "style", address: ".panel .yellow .light", anchor: text.indexOf("**Note**") });
+    expect(text.slice(h!.from, h!.to)).toBe("::: {.panel .yellow .light}");
+    expect(text.slice(h!.addressFrom, h!.addressFrom + h!.address.length)).toBe(h!.address);
+    expect(boxAt(boxes, text, text.indexOf("Intro"))).toBeNull();
+    expect(boxAt(boxes, text, text.indexOf("After"))).toBeNull();
+    // The bare form, `::: panel`, and a box that never closes.
+    const bare = "::: panel\nText to the end";
+    const b = liveBlocks(bare, markdownLanguage.parser.parse(bare)).boxes;
+    expect(boxAt(b, bare, bare.length)).toMatchObject({ address: "panel", addressFrom: 4 });
   });
 
   it("still draws a div that is more than a box of prose", () => {

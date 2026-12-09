@@ -59,6 +59,7 @@ import {
   keepMarks,
   safeInsert,
   snapCaret,
+  type Hidden,
   type LiveModel,
 } from "./live-edit";
 import { closeTagEnd } from "./html-tags";
@@ -675,6 +676,10 @@ export interface LiveBox {
   fences: { from: number; to: number }[];
   lines: { from: number; cls: string }[];
   style: string;
+  /** From its first line's start to its last line's end, fences excluded. */
+  inner: { from: number; to: number };
+  /** Where its classes sit on the opening fence, inside any braces. */
+  classes: { from: number; to: number };
 }
 
 /**
@@ -734,7 +739,16 @@ export function liveBox(part: { from: number; text: string }): LiveBox | null {
     const edges = `${k === 0 ? " cm-lp-box-first" : ""}${k === inner.length - 1 ? " cm-lp-box-last" : ""}`;
     return { from: starts[k + 1], cls: boxed + edges };
   });
-  return { fences, lines: out, style };
+  // `::: {.panel .teal}` or `::: panel`: divFence has read it as one or the other.
+  const attr = /^(\s*:{3,}\s*)(?:\{([^}]*)\}|(\S.*?))\s*$/.exec(lines[0])!;
+  const classesFrom = part.from + attr[1].length + (attr[2] !== undefined ? 1 : 0);
+  return {
+    fences,
+    lines: out,
+    style,
+    inner: { from: starts[1], to: starts[inner.length] + inner[inner.length - 1].length },
+    classes: { from: classesFrom, to: classesFrom + (attr[2] ?? attr[3]).length },
+  };
 }
 
 export type LiveBlockKind = "slide" | "part" | "table" | "mermaid" | "code" | "rule" | "hide";
@@ -1698,6 +1712,8 @@ function tableClickPos(view: EditorView, start: number, target: EventTarget | nu
 interface BlockState {
   deck: boolean;
   ranges: { from: number; to: number }[];
+  /** The boxes edited in place, for the caret's tooltip (`boxAt`). */
+  boxes: LiveBox[];
   decorations: DecorationSet;
   /** The same ranges as atoms, so a selection takes a block whole or not at all. */
   atomic: DecorationSet;
@@ -1731,10 +1747,16 @@ function buildBlocks(state: EditorState): BlockState {
     // on a slide of their own, which the deck build adds).
     const refs = deck ? "" : referencesHtml(text, bib);
     if (refs) all.push(Decoration.widget({ widget: new ReferencesWidget(refs), block: true, side: 1 }).range(state.doc.length));
-    return { deck, ranges: blocks.map((b) => ({ from: b.from, to: b.to })), decorations: Decoration.set(all, true), atomic: atoms.finish() };
+    return {
+      deck,
+      ranges: blocks.map((b) => ({ from: b.from, to: b.to })),
+      boxes,
+      decorations: Decoration.set(all, true),
+      atomic: atoms.finish(),
+    };
   } catch {
     // A throwing state field takes the editor with it; source is better than nothing.
-    return { deck: false, ranges: [], decorations: Decoration.none, atomic: Decoration.none };
+    return { deck: false, ranges: [], boxes: [], decorations: Decoration.none, atomic: Decoration.none };
   }
 }
 
@@ -1957,20 +1979,41 @@ const liveCopy = EditorView.clipboardOutputFilter.of((text, state) => {
 const EDIT_LABEL = { link: "Edit link", wiki: "Edit link", cite: "Edit citation", style: "Edit style" } as const;
 
 /**
+ * The box edited in place (`liveBox`) that holds the caret, as a style: its
+ * opening fence shown as written for Edit, with its classes selected. Its fence
+ * line is hidden, so the tooltip sits at the box's first line (`anchor`).
+ */
+export function boxAt(boxes: readonly LiveBox[], text: string, pos: number): (Hidden & { anchor: number }) | null {
+  const box = boxes.find((b) => pos >= b.inner.from && pos <= b.inner.to);
+  if (!box) return null;
+  return {
+    from: box.fences[0].from,
+    to: box.fences[0].to,
+    kind: "style",
+    address: text.slice(box.classes.from, box.classes.to),
+    addressFrom: box.classes.from,
+    anchor: box.inner.from,
+  };
+}
+
+/**
  * What Live view hides under the caret (`hiddenAt`: a link, a wikilink, a
- * citation, a style) shows its address above it: a link's URL, to follow in a
- * new tab, a wikilink's target, a citation's keys, a style's classes. Edit
- * shows the construct as written in place with that address selected
- * (`showHere`). Live view never shows these in the text otherwise, so this is
- * where they are read and changed without opening Split.
+ * citation, a style; else the box the caret is in, `boxAt`) shows its address
+ * above it: a link's URL, to follow in a new tab, a wikilink's target, a
+ * citation's keys, a style's classes. Edit shows the construct as written in
+ * place with that address selected (`showHere`). Live view never shows these
+ * in the text otherwise, so this is where they are read and changed without
+ * opening Split.
  */
 function linkTooltip(state: EditorState): Tooltip | null {
   const sel = state.selection.main;
   if (!sel.empty || state.selection.ranges.length !== 1) return null;
-  const link = hiddenAt(state.doc.toString(), syntaxTree(state), sel.head, bibOf(state));
+  const text = state.doc.toString();
+  const link: (Hidden & { anchor?: number }) | null =
+    hiddenAt(text, syntaxTree(state), sel.head, bibOf(state)) ?? boxAt(state.field(blockField).boxes, text, sel.head);
   if (!link) return null;
   return {
-    pos: link.from,
+    pos: link.anchor ?? link.from,
     above: true,
     create: (view) => {
       const dom = document.createElement("div");

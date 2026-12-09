@@ -37,3 +37,27 @@ describe("a citation in Live view", () => {
     }
   });
 });
+
+describe("a box in Live view", () => {
+  it("offers its classes from anywhere inside it, and Edit shows its fence", async () => {
+    const doc = "Intro.\n\n::: {.panel .teal}\nInside the box.\n:::\n\nAfter.\n";
+    const view = new EditorView({
+      state: EditorState.create({ doc, extensions: [markdown({ base: markdownLanguage }), livePreview()] }),
+      parent: document.body,
+    });
+    const lines = () => [...view.dom.querySelectorAll(".cm-line")].map((l) => l.textContent);
+    try {
+      expect(lines()).not.toContain("::: {.panel .teal}");
+      view.dispatch({ selection: { anchor: doc.indexOf("the box") } });
+      await new Promise((r) => requestAnimationFrame(() => r(null)));
+      const tip = view.dom.querySelector(".cm-lp-linktip");
+      expect(tip?.textContent).toBe(".panel .tealEdit style");
+      tip!.querySelector("button")!.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+      expect(lines()).toContain("::: {.panel .teal}");
+      const sel = view.state.selection.main;
+      expect(view.state.sliceDoc(sel.from, sel.to)).toBe(".panel .teal");
+    } finally {
+      view.destroy();
+    }
+  });
+});
