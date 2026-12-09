@@ -737,6 +737,15 @@ export function liveBox(part: { from: number; text: string }): LiveBox | null {
 
 export type LiveBlockKind = "slide" | "part" | "table" | "mermaid" | "code" | "rule" | "hide";
 
+/** A fenced code block's contents: its lines between the opening fence and
+ *  the closing one, or to the end when the fence never closes. A drawn block's
+ *  source is the whole fence, and a diagram given its fence lines does not parse. */
+export function fenceBody(fence: string): string {
+  const lines = fence.split("\n");
+  const closed = lines.length > 1 && /^\s*(`{3,}|~{3,})\s*$/.test(lines[lines.length - 1]);
+  return lines.slice(1, closed ? -1 : undefined).join("\n");
+}
+
 /** A run of whole lines Live view draws (or hides) in place of its source. */
 export interface LiveBlock {
   from: number;
@@ -807,10 +816,9 @@ export function liveBlocks(
             add(n.from, n.to, "table");
             return false;
           case "FencedCode": {
-            const lines = text.slice(n.from, n.to).split("\n");
-            const info = lines[0].replace(/^\s*(`{3,}|~{3,})\s*/, "").trim();
-            const src = lines.slice(1, /^\s*(`{3,}|~{3,})\s*$/.test(lines[lines.length - 1]) ? -1 : undefined).join("\n");
-            add(n.from, n.to, /^\{?mermaid\}?$/i.test(info) || MERMAID_START.test(src) ? "mermaid" : "code");
+            const fence = text.slice(n.from, n.to);
+            const info = fence.split("\n", 1)[0].replace(/^\s*(`{3,}|~{3,})\s*/, "").trim();
+            add(n.from, n.to, /^\{?mermaid\}?$/i.test(info) || MERMAID_START.test(fenceBody(fence)) ? "mermaid" : "code");
             return false;
           }
           case "HorizontalRule":
@@ -1410,20 +1418,14 @@ class BlockWidget extends WidgetType {
       // The house render, so a cell's spans, icons and suggestions show as they do in Preview.
       wrap.classList.add("preview");
       wrap.innerHTML = sizeTables(slideLiveHtml(this.source, this.bib, this.resolve));
-    } else if (this.kind === "mermaid") {
+    } else if (this.kind === "mermaid" || this.kind === "code") {
       const pre = document.createElement("pre");
       const code = document.createElement("code");
-      code.className = "language-mermaid";
-      code.textContent = this.source;
+      if (this.kind === "mermaid") code.className = "language-mermaid";
+      code.textContent = fenceBody(this.source);
       pre.appendChild(code);
       wrap.appendChild(pre);
-      void runMermaid(wrap);
-    } else if (this.kind === "code") {
-      const pre = document.createElement("pre");
-      const code = document.createElement("code");
-      code.textContent = this.source.split("\n").slice(1, -1).join("\n");
-      pre.appendChild(code);
-      wrap.appendChild(pre);
+      if (this.kind === "mermaid") void runMermaid(wrap);
     }
     const root = blockRoot(wrap);
     root.addEventListener("mousedown", (e) => {
