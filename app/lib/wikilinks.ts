@@ -55,19 +55,26 @@ export function wikiLinkPageId(inner: string): string | null {
   return m ? m[1].trim() : null;
 }
 
+/** Where the Garden publishes its notes, each at <GARDEN_URL>/<id>/. */
+export const GARDEN_URL = "https://garden.causalmap.app";
+
+/** The published page a wikilink goes to: <siteBase>/<id>/ when its target
+ *  carries a ((id)), else null. The Garden by default; null for no links. */
+export function wikiLinkHref(inner: string, siteBase: string | null = GARDEN_URL): string | null {
+  const id = siteBase ? wikiLinkPageId(inner) : null;
+  return siteBase && id ? `${siteBase.replace(/\/$/, "")}/${encodeURIComponent(id)}/` : null;
+}
+
 /**
- * Render Obsidian wikilinks. When `siteBase` is given and the target carries a
- * ((id)) permalink, link to the published page (<siteBase>/<id>/); otherwise
- * render readable but non-clickable styled text.
+ * Render Obsidian wikilinks. A target carrying a ((id)) permalink links to its
+ * published page (`wikiLinkHref`); any other renders as readable but
+ * non-clickable styled text, as does every one when `siteBase` is null.
  */
-export function renderWikiLinks(markdown: string, siteBase?: string | null): string {
+export function renderWikiLinks(markdown: string, siteBase: string | null = GARDEN_URL): string {
   return markdown.replace(WIKILINK_RE, (_whole, inner: string) => {
     const display = escapeHtml(wikiLinkDisplay(inner));
-    const id = siteBase ? wikiLinkPageId(inner) : null;
-    if (siteBase && id) {
-      const href = `${siteBase.replace(/\/$/, "")}/${encodeURIComponent(id)}/`;
-      return `<a class="md-wikilink" href="${href}" target="_blank" rel="noopener noreferrer">${display}</a>`;
-    }
+    const href = wikiLinkHref(inner, siteBase);
+    if (href) return `<a class="md-wikilink" href="${href}" target="_blank" rel="noopener noreferrer">${display}</a>`;
     return `<span class="md-wikilink">${display}</span>`;
   });
 }

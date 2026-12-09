@@ -1999,8 +1999,9 @@ export function boxAt(boxes: readonly LiveBox[], text: string, pos: number): (Hi
 /**
  * What Live view hides under the caret (`hiddenAt`: a link, a wikilink, a
  * citation, a style; else the box the caret is in, `boxAt`) shows its address
- * above it: a link's URL, to follow in a new tab, a wikilink's target, a
- * citation's keys, a style's classes. Edit shows the construct as written in
+ * above it: a link's URL, to follow in a new tab, a wikilink's target (a link
+ * to its Garden page when it carries a ((id)), `wikiLinkHref`), a citation's
+ * keys, a style's classes. Edit shows the construct as written in
  * place with that address selected (`showHere`). Live view never shows these
  * in the text otherwise, so this is where they are read and changed without
  * opening Split.
@@ -2025,7 +2026,7 @@ function linkTooltip(state: EditorState): Tooltip | null {
         a.rel = "noopener noreferrer";
       }
       a.textContent = link.address;
-      a.title = link.address;
+      a.title = link.href ?? link.address;
       const edit = document.createElement("button");
       edit.type = "button";
       edit.textContent = EDIT_LABEL[link.kind];

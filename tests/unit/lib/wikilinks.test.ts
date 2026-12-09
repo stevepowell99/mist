@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { renderWikiLinks, wikiLinkDisplay, wikiLinkPageId } from "~/lib/wikilinks";
+import { renderWikiLinks, wikiLinkDisplay, wikiLinkHref, wikiLinkPageId } from "~/lib/wikilinks";
 
 describe("wikiLinkDisplay", () => {
   it("uses the alias when given", () => {
@@ -17,9 +17,18 @@ describe("wikiLinkDisplay", () => {
 
 describe("renderWikiLinks", () => {
   it("renders the alias inside a wikilink span", () => {
-    expect(renderWikiLinks("see [[005 X ((x))|the X stance]] here")).toBe(
+    expect(renderWikiLinks("see [[005 X ((x))|the X stance]] here", null)).toBe(
       'see <span class="md-wikilink">the X stance</span> here',
     );
+  });
+
+  it("links a ((id)) target to its Garden page by default", () => {
+    expect(renderWikiLinks("see [[005 X ((minimalist))|the stance]]")).toBe(
+      'see <a class="md-wikilink" href="https://garden.causalmap.app/minimalist/" target="_blank" rel="noopener noreferrer">the stance</a>',
+    );
+    expect(wikiLinkHref("882 Granularity ((granularity))")).toBe("https://garden.causalmap.app/granularity/");
+    expect(wikiLinkHref("Some Note")).toBeNull();
+    expect(wikiLinkHref("005 X ((x))", null)).toBeNull();
   });
   it("renders a bare target", () => {
     expect(renderWikiLinks("[[Some Note]]")).toBe('<span class="md-wikilink">Some Note</span>');

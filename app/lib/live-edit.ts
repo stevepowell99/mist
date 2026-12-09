@@ -2,7 +2,7 @@ import { findClusterBreak } from "@codemirror/state";
 import type { SyntaxNode, Tree } from "@lezer/common";
 import { criticSpans } from "./critic";
 import { citationSpans, type BibLibrary } from "./citations";
-import { wikiLinkSpans } from "./wikilinks";
+import { wikiLinkHref, wikiLinkSpans } from "./wikilinks";
 import type { HideRange } from "./cm-live-preview";
 
 /**
@@ -369,7 +369,8 @@ export interface Hidden {
    *  brackets), a wikilink's target, a citation's keys, a style's classes. */
   address: string;
   addressFrom: number;
-  /** Where a link goes, to follow from the tooltip. */
+  /** Where a link goes, to follow from the tooltip: a link's URL, a
+   *  wikilink's published page (`wikiLinkHref`). */
   href?: string;
 }
 
@@ -395,7 +396,9 @@ export function hiddenAt(text: string, tree: Tree, pos: number, bib?: BibLibrary
 
   for (const w of wikiLinkSpans(line, lineFrom)) {
     if (w.embed || pos <= w.from || pos > w.to || inCodeAt(tree, w.from)) continue;
-    return at(w.from, w.to, "wiki", w.target.from, w.target.to);
+    const h = at(w.from, w.to, "wiki", w.target.from, w.target.to);
+    const href = wikiLinkHref(h.address);
+    return href ? { ...h, href } : h;
   }
   // A citation is drawn as one atom, so the caret is only ever against it.
   for (const c of bib ? citationSpans(line, bib, lineFrom) : []) {

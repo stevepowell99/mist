@@ -266,14 +266,15 @@ describe("what is hidden under the caret (hiddenAt)", () => {
     expect(under("See [x‸](<a b.md>) now.")?.address).toBe("a b.md");
   });
 
-  it("finds a wikilink and its target, with or without an alias", () => {
+  it("finds a wikilink and its target, with or without an alias, and a ((id)) its Garden page", () => {
     const target = "882 Granularity, chunking ((granularity))";
     expect(under(`In [[${target}|an ex‸ample from our paper]], and more.`)).toEqual({
       kind: "wiki",
       address: target,
       shown: `[[${target}|an example from our paper]]`,
+      href: "https://garden.causalmap.app/granularity/",
     });
-    expect(under("A [[Pl‸ain page]].")?.address).toBe("Plain page");
+    expect(under("A [[Pl‸ain page]].")).toEqual({ kind: "wiki", address: "Plain page", shown: "[[Plain page]]" });
     expect(under("In‸ [[Plain page]].")).toBeNull();
     expect(under("`[[not a ‸link]]`")).toBeNull();
   });
