@@ -49,13 +49,14 @@ import { citationSpans, convertCitations, formatReferenceList, type BibLibrary }
 import { bibOf } from "./cm-citations";
 import { hasIcon, renderIcon } from "./icons";
 import {
+  ATTR_RE,
   backspaceAt,
   breakOutside,
   copyText,
   deleteForwardAt,
+  hiddenAt,
   inCodeAt,
   keepMarks,
-  linkAt,
   safeInsert,
   snapCaret,
   type LiveModel,
@@ -401,7 +402,7 @@ function collect(tree: Tree, ctx: Ctx, from: number, to: number): HideRange[] {
   // Obsidian's wikilink, `[[target]]` or `[[target|the words to show]]`: the
   // brackets and the target go, leaving the words a reader is meant to read,
   // styled as a link. The image embed above has already claimed any `![[...]]`.
-  // The target is edited from the link's tooltip (`linkTooltip`).
+  // The target is edited from the caret's tooltip (`linkTooltip`).
   for (const w of wikis) {
     if (w.embed) continue;
     claimed.push({ from: w.from, to: w.to });
@@ -457,9 +458,10 @@ function collect(tree: Tree, ctx: Ctx, from: number, to: number): HideRange[] {
   }
 
   // Pandoc attributes (`{.rounded}`, `{#id}`, `{width=4cm}`) are authoring
-  // detail, so they go too; Split shows them. A CriticMarkup span opens `{+`,
-  // `{-`, `{~`, `{>`, `{=`, none of which start an attribute.
-  for (const m of slice.matchAll(/\{[.#][^{}\n]*\}|\{[a-z-]+=[^{}\n]*\}/g)) {
+  // detail, so they go too; the caret's tooltip shows them (`linkTooltip`). A
+  // CriticMarkup span opens `{+`, `{-`, `{~`, `{>`, `{=`, none of which start an
+  // attribute.
+  for (const m of slice.matchAll(ATTR_RE)) {
     const start = from + (m.index ?? 0);
     if (inCode(start)) continue;
     add(start, start + m[0].length);
@@ -1047,22 +1049,33 @@ function lineDeco(cls: string): Decoration {
 }
 
 /** Plain text standing in for its markup: a citation shown as the reference,
- *  an entity as its character. */
+ *  an entity as its character. A click puts the caret after it, which for a
+ *  citation brings up its tooltip (`linkTooltip`); left to CodeMirror, a click
+ *  on a widget places no caret at all. */
 class TextWidget extends WidgetType {
   constructor(
     readonly value: string,
     readonly cls: string,
+    readonly length: number,
   ) {
     super();
   }
   eq(other: TextWidget) {
-    return other.value === this.value && other.cls === this.cls;
+    return other.value === this.value && other.cls === this.cls && other.length === this.length;
   }
-  toDOM() {
+  toDOM(view: EditorView) {
     const span = document.createElement("span");
     if (this.cls) span.className = this.cls;
     span.textContent = this.value;
+    span.addEventListener("mousedown", (e) => {
+      e.preventDefault();
+      view.dispatch({ selection: { anchor: widgetPos(view, span, 0) + this.length }, annotations: placed.of(true) });
+      view.focus();
+    });
     return span;
+  }
+  ignoreEvent(e: Event) {
+    return e.type === "mousedown";
   }
 }
 
@@ -1085,7 +1098,7 @@ function decorationFor(r: HideRange, resolveSrc: (src: string) => string): Decor
   if ("mark" in s) return markDeco(s.mark);
   if ("note" in s) return note;
   if ("icon" in s) return Decoration.replace({ widget: new IconWidget(s.icon) });
-  if ("text" in s) return Decoration.replace({ widget: new TextWidget(s.text.value, s.text.cls) });
+  if ("text" in s) return Decoration.replace({ widget: new TextWidget(s.text.value, s.text.cls, r.to - r.from) });
   return Decoration.replace({ widget: new ImageWidget(resolveSrc(s.image.src), s.image.alt, r.from, r.to - r.from) });
 }
 
@@ -1941,17 +1954,20 @@ const liveCopy = EditorView.clipboardOutputFilter.of((text, state) => {
   }
 });
 
+const EDIT_LABEL = { link: "Edit link", wiki: "Edit link", cite: "Edit citation", style: "Edit style" } as const;
+
 /**
- * A link under the caret shows its address above it, to follow in a new tab or
- * to edit, which shows the link as written in place with its address selected
- * (`showHere`): Live view never shows a URL in the text otherwise, so this is
- * where it is read. A wikilink's address is its target, a page name with no
- * URL to follow, so it shows as text.
+ * What Live view hides under the caret (`hiddenAt`: a link, a wikilink, a
+ * citation, a style) shows its address above it: a link's URL, to follow in a
+ * new tab, a wikilink's target, a citation's keys, a style's classes. Edit
+ * shows the construct as written in place with that address selected
+ * (`showHere`). Live view never shows these in the text otherwise, so this is
+ * where they are read and changed without opening Split.
  */
 function linkTooltip(state: EditorState): Tooltip | null {
   const sel = state.selection.main;
   if (!sel.empty || state.selection.ranges.length !== 1) return null;
-  const link = linkAt(state.doc.toString(), syntaxTree(state), sel.head);
+  const link = hiddenAt(state.doc.toString(), syntaxTree(state), sel.head, bibOf(state));
   if (!link) return null;
   return {
     pos: link.from,
@@ -1959,20 +1975,20 @@ function linkTooltip(state: EditorState): Tooltip | null {
     create: (view) => {
       const dom = document.createElement("div");
       dom.className = "cm-lp-linktip";
-      const a = document.createElement(link.wiki ? "span" : "a");
-      if (a instanceof HTMLAnchorElement) {
-        a.href = link.url;
+      const a = document.createElement(link.href ? "a" : "span");
+      if (a instanceof HTMLAnchorElement && link.href) {
+        a.href = link.href;
         a.target = "_blank";
         a.rel = "noopener noreferrer";
       }
-      a.textContent = link.url;
-      a.title = link.url;
+      a.textContent = link.address;
+      a.title = link.address;
       const edit = document.createElement("button");
       edit.type = "button";
-      edit.textContent = "Edit link";
+      edit.textContent = EDIT_LABEL[link.kind];
       edit.addEventListener("mousedown", (e) => {
         e.preventDefault();
-        showHere(view, { from: link.from, to: link.to }, link.urlFrom, link.urlFrom + link.url.length);
+        showHere(view, { from: link.from, to: link.to }, link.addressFrom, link.addressFrom + link.address.length);
       });
       dom.appendChild(a);
       dom.appendChild(edit);

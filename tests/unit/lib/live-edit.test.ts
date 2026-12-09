@@ -6,13 +6,14 @@ import {
   breakOutside,
   copyText,
   deleteForwardAt,
+  hiddenAt,
   keepMarks,
-  linkAt,
   safeInsert,
   snapCaret,
   type LiveEdit,
   type LiveModel,
 } from "~/lib/live-edit";
+import { parseBib, type BibLibrary } from "~/lib/citations";
 
 /**
  * Live view hides every mark and draws every block, so the keys must act on
@@ -241,38 +242,63 @@ describe("a copy closes the spans it cuts into", () => {
   });
 });
 
-describe("the link under the caret", () => {
-  it("finds the link and its address", () => {
-    const text = "See [the plan](https://example.com/x) now.";
-    expect(linkAt(text, parse(text), text.indexOf("plan"))).toEqual({
-      from: 4,
-      to: text.indexOf(" now"),
-      url: "https://example.com/x",
-      urlFrom: text.indexOf("https"),
+describe("what is hidden under the caret (hiddenAt)", () => {
+  /** The kind and the address the tooltip shows, with the caret at `‸` (a
+   *  wikilink holds a `|` of its own). */
+  const under = (marked: string, bib?: BibLibrary) => {
+    const pos = marked.indexOf("‸");
+    const text = marked.replace("‸", "");
+    const h = hiddenAt(text, parse(text), pos, bib);
+    if (!h) return null;
+    // The address is what Edit selects, so it must be the text at addressFrom.
+    expect(text.slice(h.addressFrom, h.addressFrom + h.address.length)).toBe(h.address);
+    return { kind: h.kind, address: h.address, shown: text.slice(h.from, h.to), ...(h.href ? { href: h.href } : {}) };
+  };
+
+  it("finds a link and its address, inside any angle brackets", () => {
+    expect(under("See [the pl‸an](https://example.com/x) now.")).toEqual({
+      kind: "link",
+      address: "https://example.com/x",
+      shown: "[the plan](https://example.com/x)",
+      href: "https://example.com/x",
     });
-    expect(linkAt(text, parse(text), 1)).toBeNull();
+    expect(under("S‸ee [the plan](https://example.com/x) now.")).toBeNull();
+    expect(under("See [x‸](<a b.md>) now.")?.address).toBe("a b.md");
   });
 
   it("finds a wikilink and its target, with or without an alias", () => {
-    const text = "In [[882 Granularity, chunking ((granularity))|an example from our paper]], and [[Plain page]].\n";
     const target = "882 Granularity, chunking ((granularity))";
-    expect(linkAt(text, parse(text), text.indexOf("example"))).toEqual({
-      from: 3,
-      to: text.indexOf(", and"),
-      url: target,
-      urlFrom: text.indexOf(target),
-      wiki: true,
+    expect(under(`In [[${target}|an ex‸ample from our paper]], and more.`)).toEqual({
+      kind: "wiki",
+      address: target,
+      shown: `[[${target}|an example from our paper]]`,
     });
-    const plain = linkAt(text, parse(text), text.indexOf("Plain") + 2);
-    expect(plain && text.slice(plain.urlFrom, plain.urlFrom + plain.url.length)).toBe("Plain page");
-    expect(linkAt(text, parse(text), 3)).toBeNull();
-    expect(linkAt("`[[not a link]]`", parse("`[[not a link]]`"), 5)).toBeNull();
+    expect(under("A [[Pl‸ain page]].")?.address).toBe("Plain page");
+    expect(under("In‸ [[Plain page]].")).toBeNull();
+    expect(under("`[[not a ‸link]]`")).toBeNull();
   });
 
-  it("selects inside an angle-bracketed address", () => {
-    const text = "See [x](<a b.md>) now.";
-    const link = linkAt(text, parse(text), 5);
-    expect(link && text.slice(link.urlFrom, link.urlFrom + link.url.length)).toBe("a b.md");
+  it("finds a citation against the caret, with the library only", () => {
+    const bib = parseBib("@article{powell2020causal,\n title = {Causal mapping},\n author = {Powell, Stephen},\n year = {2020}\n}");
+    expect(under("As shown [@powell2020causal]‸ here.", bib)).toEqual({
+      kind: "cite",
+      address: "@powell2020causal",
+      shown: "[@powell2020causal]",
+    });
+    expect(under("As ‸@powell2020causal shows.", bib)?.address).toBe("@powell2020causal");
+    expect(under("As shown [@powell2020causal]‸ here.")).toBeNull();
+  });
+
+  it("finds a style: a span's classes, or an attribute block against the caret", () => {
+    expect(under("A [tea‸l words]{.teal .bold} here.")).toEqual({
+      kind: "style",
+      address: ".teal .bold",
+      shown: "[teal words]{.teal .bold}",
+    });
+    expect(under("## A heading {.dark}‸")).toEqual({ kind: "style", address: ".dark", shown: "{.dark}" });
+    expect(under("![](pic.png){width=50%}‸")?.address).toBe("width=50%");
+    expect(under("## A hea‸ding {.dark}")).toBeNull();
+    expect(under("`code {.x}‸`")).toBeNull();
   });
 });
 

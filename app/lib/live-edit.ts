@@ -1,6 +1,7 @@
 import { findClusterBreak } from "@codemirror/state";
 import type { SyntaxNode, Tree } from "@lezer/common";
 import { criticSpans } from "./critic";
+import { citationSpans, type BibLibrary } from "./citations";
 import { wikiLinkSpans } from "./wikilinks";
 import type { HideRange } from "./cm-live-preview";
 
@@ -352,26 +353,75 @@ export function copyText(text: string, tree: Tree, from: number, to: number): st
   return head + body + tail;
 }
 
-/** The link the caret is in, with where its address sits: a markdown link's
- *  URL (inside any angle brackets), or a wikilink's target (`wiki`), which the
- *  markdown parser reads as a bare label with no URL. */
-export function linkAt(
-  text: string,
-  tree: Tree,
-  pos: number,
-): { from: number; to: number; url: string; urlFrom: number; wiki?: true } | null {
+/** A Pandoc attribute block, `{.rounded}`, `{#id}`, `{width=4cm}`, which Live
+ *  view hides. Use with `matchAll` only, which leaves the shared `lastIndex` be. */
+export const ATTR_RE = /\{[.#][^{}\n]*\}|\{[a-z-]+=[^{}\n]*\}/g;
+
+/** What Live view hides that a person may want to change, under the caret. */
+export interface Hidden {
+  /** The construct, shown as written for editing (`showHere`). */
+  from: number;
+  to: number;
+  /** A markdown link, a wikilink, a citation (shown as its reference), or a
+   *  Pandoc style: a span's `[words]{.teal}` or an attribute block on its own. */
+  kind: "link" | "wiki" | "cite" | "style";
+  /** What the tooltip shows and Edit selects: a link's URL (inside any angle
+   *  brackets), a wikilink's target, a citation's keys, a style's classes. */
+  address: string;
+  addressFrom: number;
+  /** Where a link goes, to follow from the tooltip. */
+  href?: string;
+}
+
+/**
+ * The hidden construct the caret is in or against, or null. Live view never
+ * shows these as written, so the tooltip over this is the one way to read and
+ * edit them in place. The markdown parser reads a wikilink, a citation's
+ * brackets and a span as link labels without a URL, so each is found first.
+ * Citations count only with the document's library, since without one they
+ * show as written.
+ */
+export function hiddenAt(text: string, tree: Tree, pos: number, bib?: BibLibrary | null): Hidden | null {
   const lineFrom = text.lastIndexOf("\n", pos - 1) + 1;
   const nl = text.indexOf("\n", pos);
-  for (const w of wikiLinkSpans(text.slice(lineFrom, nl < 0 ? text.length : nl), lineFrom)) {
+  const line = text.slice(lineFrom, nl < 0 ? text.length : nl);
+  const at = (from: number, to: number, kind: Hidden["kind"], addressFrom: number, addressTo: number): Hidden => ({
+    from,
+    to,
+    kind,
+    address: text.slice(addressFrom, addressTo),
+    addressFrom,
+  });
+
+  for (const w of wikiLinkSpans(line, lineFrom)) {
     if (w.embed || pos <= w.from || pos > w.to || inCodeAt(tree, w.from)) continue;
-    return { from: w.from, to: w.to, url: text.slice(w.target.from, w.target.to), urlFrom: w.target.from, wiki: true };
+    return at(w.from, w.to, "wiki", w.target.from, w.target.to);
+  }
+  // A citation is drawn as one atom, so the caret is only ever against it.
+  for (const c of bib ? citationSpans(line, bib, lineFrom) : []) {
+    if (pos < c.from || pos > c.to || inCodeAt(tree, c.from)) continue;
+    const bracketed = text[c.from] === "[";
+    return at(c.from, c.to, "cite", c.from + (bracketed ? 1 : 0), c.to - (bracketed ? 1 : 0));
   }
   for (let n: SyntaxNode | null = tree.resolveInner(pos, -1); n; n = n.parent) {
     if (n.name !== "Link") continue;
     const url = n.getChild("URL");
-    if (!url) return null;
-    const angled = text[url.from] === "<";
-    return { from: n.from, to: n.to, url: text.slice(url.from, url.to).replace(/^<|>$/g, ""), urlFrom: url.from + (angled ? 1 : 0) };
+    if (url) {
+      const angled = text[url.from] === "<";
+      const h = at(n.from, n.to, "link", url.from + (angled ? 1 : 0), url.to - (angled && text[url.to - 1] === ">" ? 1 : 0));
+      return { ...h, href: h.address };
+    }
+    // A span, `[words]{.teal}`: its words show, its brackets and classes do not.
+    const close = text[n.to] === "{" ? text.indexOf("}", n.to) : -1;
+    if (close > 0 && close < (nl < 0 ? text.length : nl)) return at(n.from, close + 1, "style", n.to + 1, close);
+    break;
+  }
+  // An attribute block on its own (a heading's, an image's), hidden as an atom.
+  for (const m of line.matchAll(ATTR_RE)) {
+    const from = lineFrom + (m.index ?? 0);
+    const to = from + m[0].length;
+    if (pos < from || pos > to || inCodeAt(tree, from)) continue;
+    return at(from, to, "style", from + 1, to - 1);
   }
   return null;
 }

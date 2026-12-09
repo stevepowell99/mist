@@ -1,0 +1,39 @@
+// @vitest-environment jsdom
+import { describe, it, expect } from "vitest";
+import { EditorState } from "@codemirror/state";
+import { EditorView } from "@codemirror/view";
+import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
+import { livePreview } from "~/lib/cm-live-preview";
+import { bibField, setBib } from "~/lib/cm-citations";
+import { parseBib } from "~/lib/citations";
+
+/**
+ * Live view draws a citation as its reference, and a click on it used to place
+ * no caret at all, so the key could only be reached from Split. A click now
+ * puts the caret after it, and the tooltip over it offers Edit citation.
+ */
+const BIB = parseBib("@article{powell2020causal,\n title = {Causal mapping},\n author = {Powell, Stephen},\n year = {2020}\n}");
+const DOC = "As shown [@powell2020causal] here.";
+
+describe("a citation in Live view", () => {
+  it("takes the caret after it on a click, and offers its key to edit", async () => {
+    const view = new EditorView({
+      state: EditorState.create({ doc: DOC, extensions: [markdown({ base: markdownLanguage }), bibField, livePreview()] }),
+      parent: document.body,
+    });
+    try {
+      view.dispatch({ effects: setBib.of(BIB) });
+      const cite = view.dom.querySelector(".cm-lp-cite");
+      expect(cite?.textContent).toBe("(Powell 2020)");
+      cite!.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+      expect(view.state.selection.main.head).toBe(DOC.indexOf(" here"));
+      // The tooltip is mounted on the next measure.
+      await new Promise((r) => requestAnimationFrame(() => r(null)));
+      const tip = view.dom.querySelector(".cm-lp-linktip");
+      expect(tip?.textContent).toContain("@powell2020causal");
+      expect(tip?.querySelector("button")?.textContent).toBe("Edit citation");
+    } finally {
+      view.destroy();
+    }
+  });
+});
