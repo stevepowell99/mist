@@ -29,55 +29,7 @@ import type { BibLibrary } from "~/lib/citations";
 import type { DocMode } from "~/shared/types";
 import type { CriticView } from "~/lib/critic";
 import { readingExt } from "~/lib/reading";
-
-/**
- * Paste handler: when the clipboard holds an image (a screenshot, a copied
- * picture), upload it and insert `![](path)` at the cursor. A placeholder marks
- * the spot while the upload runs and is found by text (not position), so it
- * lands right even after concurrent edits. The dispatches carry no user event,
- * so suggest mode leaves them alone. Returns false for non-image pastes so text
- * paste is untouched.
- */
-function handleImagePaste(
-  event: ClipboardEvent,
-  view: EditorView,
-  onImagePaste: ((file: File) => Promise<string | null>) | undefined,
-  markEdited: () => void,
-): boolean {
-  if (!onImagePaste) return false;
-  const items = event.clipboardData?.items;
-  if (!items) return false;
-  const imageItem = Array.from(items).find((it) => it.kind === "file" && it.type.startsWith("image/"));
-  const file = imageItem?.getAsFile();
-  if (!file) return false;
-  event.preventDefault();
-
-  const marker = `![uploading ${Math.random().toString(36).slice(2, 8)}…]()`;
-  const sel = view.state.selection.main;
-  view.dispatch({
-    changes: { from: sel.from, to: sel.to, insert: marker },
-    selection: { anchor: sel.from + marker.length },
-  });
-  // The dispatches carry no userEvent, so nothing here counts as a user edit and
-  // the save baseline would go on re-baselining: paste an image, and the picture
-  // lands in the folder while the document never saves the line referring to it.
-  // Say so directly instead.
-  markEdited();
-
-  void (async () => {
-    let replacement = "";
-    try {
-      const path = await onImagePaste(file);
-      replacement = path ? `![](${path})` : "";
-    } catch {
-      replacement = "";
-    }
-    const idx = view.state.doc.toString().indexOf(marker);
-    if (idx >= 0) view.dispatch({ changes: { from: idx, to: idx + marker.length, insert: replacement } });
-    markEdited();
-  })();
-  return true;
-}
+import { handleImagePaste } from "~/lib/image-paste";
 
 /**
  * Y.Text core (#13). A CodeMirror 6 editor bound to `doc.getText("body")` via

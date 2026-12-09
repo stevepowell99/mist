@@ -50,6 +50,7 @@ import CommitButton from "~/components/CommitButton";
 import OutlinePanel from "~/components/OutlinePanel";
 import { assetsChanged, livePreview } from "~/lib/cm-live-preview";
 import { resolveAssetSrc, type AssetCtx } from "~/lib/asset-urls";
+import { handleImagePaste, uploadImageFile } from "~/lib/image-paste";
 import { parseBib, type BibLibrary } from "~/lib/citations";
 import { deckLiveCss, extractBibPaths } from "~/lib/slides-build";
 import { useFileSync, type FileSyncBuffer, type RecoveryCopy } from "~/lib/useFileSync";
@@ -297,6 +298,11 @@ export default function PlainEditor({
     view.current?.dispatch({ effects: assetsChanged.of(null) });
   }, [fileId, name, folderId, assetToken]);
   const resolveSrc = useCallback((src: string) => resolveAssetSrc(src, assetCtx.current), []);
+  // A pasted picture goes into an `img/` folder beside the file (`image-paste.ts`).
+  // Any edit not marked remote counts as the user's here, so the inserted line
+  // saves without the Drive editor's `markEdited`.
+  const uploadRef = useRef<((file: File) => Promise<string | null>) | undefined>(undefined);
+  uploadRef.current = folderId ? (file: File) => uploadImageFile(fileId, file) : undefined;
 
   // Citations. The route resolves the document's `bibliography:` paths if it has
   // them (including an absolute or ~ path, the only way to reach a library that
@@ -765,6 +771,7 @@ export default function PlainEditor({
               ...searchKeymap,
               indentWithTab,
             ]),
+            EditorView.domEventHandlers({ paste: (e, v) => handleImagePaste(e, v, uploadRef.current) }),
             EditorView.updateListener.of((u) => {
               if (u.selectionSet && !u.docChanged) setCursorOffset(u.state.selection.main.head);
               if (!u.docChanged) return;

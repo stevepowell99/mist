@@ -43,7 +43,7 @@ describe("every edit a person makes says so", () => {
   // The pasted-image placeholder marks the edit itself (`markEdited`) and is
   // replaced by the path once the upload finishes, which may land after the
   // person has moved on to Final; it must arrive either way.
-  const ALLOWED = new Set(["app/components/CodeMirrorEditor.tsx:57", "app/components/CodeMirrorEditor.tsx:76"]);
+  const ALLOWED = new Set(["app/lib/image-paste.ts:54", "app/lib/image-paste.ts:73"]);
   const root = join(__dirname, "../../..");
 
   function files(dir: string): string[] {

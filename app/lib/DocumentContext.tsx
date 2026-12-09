@@ -16,6 +16,7 @@ import { parseCssClasses } from "~/lib/cm-classes";
 import { parseBib, type BibLibrary } from "~/lib/citations";
 import { hasSuggestion, type CriticView } from "~/lib/critic";
 import { readingView } from "~/lib/reading";
+import { uploadImageFile } from "~/lib/image-paste";
 import DECK_BASE_CSS from "~/styles/deck-base.css?raw";
 
 // The house framework classes are always available to the `.` picker, even on a
@@ -337,21 +338,7 @@ export function DocumentProvider({
   // Upload a pasted image into the doc's own Drive folder; the editor inserts
   // the returned filename as a relative image. Drive docs only.
   const uploadImage = useCallback(
-    async (file: File): Promise<string | null> => {
-      if (!drive) return null;
-      try {
-        const res = await fetch(`/drive/upload?deck=${encodeURIComponent(drive.fileId)}`, {
-          method: "POST",
-          headers: { "Content-Type": file.type || "application/octet-stream" },
-          body: file,
-        });
-        if (!res.ok) return null;
-        const body = (await res.json()) as { path?: string };
-        return body.path ?? null;
-      } catch {
-        return null;
-      }
-    },
+    async (file: File): Promise<string | null> => (drive ? uploadImageFile(drive.fileId, file) : null),
     [drive],
   );
 
