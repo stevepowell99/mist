@@ -103,7 +103,7 @@ const DECK_SETTINGS: { key: string; val: string }[] = [
   { key: "navigation-mode:", val: "the default is best; grid is 2D but confusing" },
   { key: "css:", val: "a Drive stylesheet, layered last (overrides the theme); Drive files only" },
   { key: "bibliography:", val: "a .bib for @-citations and the reference list; Drive files only" },
-  { key: "lang:", val: "spellcheck language, e.g. en-GB (the default)" },
+  { key: "lang:", val: "spellcheck language, e.g. en-GB (the default); Firefox follows it, Chrome uses the spellcheck languages in its own settings" },
 ];
 
 // Composable Pandoc class system (the slides app's "style map"): pick a
