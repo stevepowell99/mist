@@ -10,6 +10,8 @@
  *    reply. It cannot read, write or run anything.
  *  - `--setting-sources ""`, a neutral cwd and CLAUDE_HUB_DOC_SWEEP=1: none of
  *    the user's hooks, project settings or session-end jobs run per call.
+ *  - CLAUDE_CODE_DISABLE_AUTO_MEMORY=1: `--setting-sources ""` alone still
+ *    loads the memory index of the cwd (the home folder's), an unrelated note.
  *  - ANTHROPIC_API_KEY and friends are removed from the child's environment, so
  *    it always runs on the subscription's sign-in and never on a paid key that
  *    happens to be set in the shell gmist was started from.
@@ -71,7 +73,7 @@ export async function askClaude({ system, prompt, schema }, { signal } = {}) {
   const systemFile = path.join(dir, "system.md");
   await fsp.writeFile(systemFile, system, "utf8");
 
-  const env = { ...process.env, CLAUDE_HUB_DOC_SWEEP: "1" };
+  const env = { ...process.env, CLAUDE_HUB_DOC_SWEEP: "1", CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" };
   for (const k of PAID_ROUTES) delete env[k];
   const args = [
     "-p",
