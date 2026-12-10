@@ -8,10 +8,11 @@
  *  - `--tools ""` and `--strict-mcp-config`: the model has no tools and no MCP
  *    servers, so text in a document, however it is worded, can only shape the
  *    reply. It cannot read, write or run anything.
- *  - `--setting-sources ""`, a neutral cwd and CLAUDE_HUB_DOC_SWEEP=1: none of
- *    the user's hooks, project settings or session-end jobs run per call.
- *  - CLAUDE_CODE_DISABLE_AUTO_MEMORY=1: `--setting-sources ""` alone still
- *    loads the memory index of the cwd (the home folder's), an unrelated note.
+ *  - `--setting-sources ""` and CLAUDE_HUB_DOC_SWEEP=1: none of the user's
+ *    hooks, project settings or session-end jobs run per call.
+ *  - The cwd is the run's own fresh temp folder, never a folder of the user's:
+ *    Claude Code keys its memory store on the cwd, and `--setting-sources ""`
+ *    does not stop it loading that store's index.
  *  - ANTHROPIC_API_KEY and friends are removed from the child's environment, so
  *    it always runs on the subscription's sign-in and never on a paid key that
  *    happens to be set in the shell gmist was started from.
@@ -73,7 +74,7 @@ export async function askClaude({ system, prompt, schema }, { signal } = {}) {
   const systemFile = path.join(dir, "system.md");
   await fsp.writeFile(systemFile, system, "utf8");
 
-  const env = { ...process.env, CLAUDE_HUB_DOC_SWEEP: "1", CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" };
+  const env = { ...process.env, CLAUDE_HUB_DOC_SWEEP: "1" };
   for (const k of PAID_ROUTES) delete env[k];
   const args = [
     "-p",
@@ -90,7 +91,7 @@ export async function askClaude({ system, prompt, schema }, { signal } = {}) {
   const started = Date.now();
   try {
     return await new Promise((resolve, reject) => {
-      const child = spawn(bin, args, { cwd: os.homedir(), env, windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
+      const child = spawn(bin, args, { cwd: dir, env, windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
       let out = "";
       let err = "";
       let settled = false;
@@ -132,6 +133,7 @@ export async function askClaude({ system, prompt, schema }, { signal } = {}) {
       child.stdin.end(prompt, "utf8");
     });
   } finally {
-    fsp.rm(dir, { recursive: true, force: true }).catch(() => {});
+    // A child killed by Stop may still hold its cwd for a moment on Windows.
+    fsp.rm(dir, { recursive: true, force: true, maxRetries: 5 }).catch(() => {});
   }
 }
