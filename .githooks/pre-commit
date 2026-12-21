@@ -3,6 +3,16 @@
 # another session's unfinished edits here can block a commit too.
 # Installed by `npm install` (the prepare script sets core.hooksPath).
 # Quiet when it passes; wrangler's type generation prints a page otherwise.
+
+# First, the machine-wide secret scan (bin/secret_scan.py in the Claude hub). This repo sets
+# its own core.hooksPath, so the global hook that also runs the scan never fires here.
+scan="$HOME/.claude/bin/secret_scan.py"
+if [ -f "$scan" ] && command -v python >/dev/null 2>&1; then
+  python "$scan" || exit 1
+else
+  echo "pre-commit: secret scan NOT RUN (no python, or no $scan)" >&2
+fi
+
 out=$(npm run --silent typecheck 2>&1) || {
   printf '%s\n' "$out" >&2
   echo "pre-commit: typecheck failed (npm run typecheck)" >&2
