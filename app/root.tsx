@@ -11,7 +11,7 @@ import {
 import { useEffect } from "react";
 import type { Route } from "./+types/root";
 import Fathom from "~/components/Fathom";
-import { openExternalLink } from "~/lib/external-links";
+import { followLink } from "~/lib/external-links";
 import { DEFAULT_THEME, STORAGE_KEY } from "~/lib/useTheme";
 import "./app.css";
 // The house framework's CORE rules are scoped to :is(.reveal, .preview), so this
@@ -56,10 +56,11 @@ export function Layout({ children }: { children: React.ReactNode }) {
 }
 
 export default function App() {
-  // A link to another site, wherever a document draws one, opens in a new tab.
+  // A link to another site, wherever a document draws one, opens in a new tab,
+  // and a footnote's link goes to its note in the page.
   useEffect(() => {
-    document.addEventListener("click", openExternalLink);
-    return () => document.removeEventListener("click", openExternalLink);
+    document.addEventListener("click", followLink);
+    return () => document.removeEventListener("click", followLink);
   }, []);
   return <Outlet />;
 }

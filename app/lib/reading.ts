@@ -5,7 +5,7 @@
  * for this person on this file, never shared with anyone else in the room.
  * Final and Original are read-only, in every view.
  */
-import { EditorState, Prec, StateField, Transaction, type Extension } from "@codemirror/state";
+import { EditorState, Facet, Prec, StateField, Transaction, type Extension } from "@codemirror/state";
 import { Decoration, EditorView, type DecorationSet } from "@codemirror/view";
 import type { DocMode } from "~/shared/types";
 import { cleanPieces, type CriticView } from "~/lib/critic";
@@ -123,12 +123,21 @@ function dropField(view: "final" | "original") {
 // (Live view's tables, diagrams, slides) inside it.
 const dropFields = { final: Prec.highest(dropField("final")), original: Prec.highest(dropField("original")) };
 
+/** The reading view an editor is in, for whatever draws by it: Live view
+ *  numbers a document's footnotes from the text the view shows. */
+export const readingViewFacet = Facet.define<CriticView, CriticView>({ combine: (v) => v[0] ?? "suggestions" });
+
 /** The editor half of a reading view: frozen, with the side of each suggestion
  *  the view drops removed from the text (`droppedRanges`). The class is for
  *  what a drawn block renders itself (app.css, "Final and Original"). */
 export function readingExt(view: CriticView): Extension {
   if (view === "suggestions") return [];
-  return [frozen(), dropFields[view], EditorView.editorAttributes.of({ class: `critic-${view}` })];
+  return [
+    frozen(),
+    dropFields[view],
+    readingViewFacet.of(view),
+    EditorView.editorAttributes.of({ class: `critic-${view}` }),
+  ];
 }
 
 /** What the review panels say in place of their buttons while the text is read. */

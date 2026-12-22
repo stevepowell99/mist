@@ -15,7 +15,28 @@ mist documents are plain Markdown. The underlying text retains the Markdown char
 These are editor limitations that prevent perfect round-tripping in some cases:
 
 - The editor is paragraph-based. Each line is an independent paragraph. There is no concept of nested block structures (e.g. a list item containing a blockquote) — these render correctly in preview but are flat paragraphs in the editor.
-- No support for tables, footnotes, or extended Markdown syntax.
+- LaTeX, definition lists and Obsidian's `%%comments%%`, `#tags` and block ids show as typed.
+
+### Footnotes
+
+A document's footnotes are written as Pandoc and GitHub write them: a reference `[^name]` in the text and a definition `[^name]: the note` on a line of its own. The file keeps both exactly as typed; only the display changes.
+
+```
+The bundle's format is open (Causal Map Ltd, 2026a).[^open-format]
+
+[^open-format]: A longer account of the format: <https://example.org/open-format/>
+```
+
+- **Preview, Split and the PDF** show a superscript number at each reference, linked to its note, and list the notes at the foot of the document, above the reference list. Each note ends with a link back to its first reference.
+- **Live view** shows the same number at each reference. A definition stays where it is written, with its `[^name]:` label drawn as the note's number and the line set a little smaller, so the note is edited in place. With the caret against a reference, the tooltip shows the note's words and offers Edit footnote, which shows the reference as typed.
+- **Numbering** is by the order in which the text first refers to each note, wherever the definitions are written; a note cited twice keeps one number. Final and Original number the notes of the text they show.
+- A reference without a definition shows as typed, and so does a definition which the text never refers to, in both layers.
+- A name can hold letters, digits and hyphens (`[^ai-at-work]`), but no spaces. A footnote inside code or inside a comment is not read as one.
+- A definition starts a block: at the start of the document, or after a blank line, a heading or another definition. The lines directly under it continue the note. A note is one paragraph; where a name is defined twice, the first definition is the note.
+- A reference or a whole note inside a suggestion (`{++ ... ++}`) is numbered and keeps the suggestion's colour.
+- **Decks** do not render footnotes, because a slide does not have a foot to list them at; in a deck they show as typed.
+
+The reading of the syntax is `scanNotes` in `app/lib/footnotes.ts`, which both layers use, so they cannot number differently.
 
 ## CriticMarkup
 

@@ -481,6 +481,26 @@ body {
 .cm-lp-cite {
   color: var(--color-muted);
 }
+/* A footnote: its reference is the superscript number the rendered page gives
+   it, and its definition, which stays where it is written, opens with the same
+   number and is set a little smaller, as a note is. */
+.cm-lp-fnref,
+.cm-lp-fndef {
+  font-size: 0.75em;
+  line-height: 0;
+  vertical-align: super;
+  color: var(--color-coral);
+}
+.cm-lp-fnref {
+  padding: 0 0.1em;
+}
+.cm-lp-fndef {
+  padding-right: 0.45em;
+}
+.cm-lp-fnline {
+  font-size: 0.9em;
+  color: var(--color-muted);
+}
 
 /* Drawn blocks (a table, a diagram, a code block, a rule, a document's divs and
    HTML, a deck's slides) stay drawn in Live view, and a click on one opens Split
@@ -1002,6 +1022,30 @@ body {
   padding-left: 1.5em;
   text-indent: -1.5em;
   font-size: 0.9em;
+}
+
+/* Footnotes (footnotes.ts): a superscript number at each reference, linked to
+   its note, and the notes listed at the document's foot, above the reference
+   list. */
+.preview .footnote-ref a {
+  padding: 0 0.1em;
+  text-decoration: none;
+}
+.preview .footnotes {
+  margin-top: 2em;
+  padding-top: 0.5em;
+  border-top: 1px solid var(--color-border);
+  font-size: 0.9em;
+}
+.preview .footnotes li {
+  break-inside: avoid;
+}
+.preview .footnotes li > p {
+  margin: 0.4em 0;
+}
+.preview a.footnote-back {
+  font-family: var(--font-sans, system-ui);
+  text-decoration: none;
 }
 
 /* CriticMarkup in rendered preview (same colors as editor marks) */

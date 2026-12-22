@@ -42,6 +42,13 @@ export function anchoredBlock(marker: Element, root: Element): Element | null {
   return block;
 }
 
+/** `text` without the marker that ends it. A block the render moves out of its
+ *  place (a footnote's definition, listed at the document's foot) takes its
+ *  marker with it, or the marker would stand for the block after. */
+export function dropTrailingAnchor(text: string): string {
+  return text.replace(/<br data-pos="\d+">\n\n?$/, "");
+}
+
 const FENCE = /^ {0,3}(```+|~~~+)/;
 const LIST = /^ {0,3}(?:[-*+][ \t]|\d{1,9}[.)][ \t])/;
 const HEADING = /^ {0,3}#{1,6}(\s|$)/;

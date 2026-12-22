@@ -2,6 +2,7 @@ import { marked } from "marked";
 import DOMPurify from "dompurify";
 import { rewriteImages } from "~/lib/asset-urls";
 import { convertCitations, formatReferenceList } from "~/lib/citations";
+import { convertFootnotes } from "~/lib/footnotes";
 import { applyGrammar, stripPandocAttrs } from "~/lib/slides-build";
 import { renderCriticView, type CriticView } from "~/lib/critic";
 import { insertPosAnchors } from "~/lib/source-anchors";
@@ -43,10 +44,14 @@ export function renderDocumentHtml(markdown: string, ctx: RenderContext): string
   // Scroll anchors: one hidden marker per block carrying its source offset, so a
   // split view can map editor position to preview pixels (source-anchors.ts).
   const resolved = rewriteImages(insertPosAnchors(source, base), ctx);
+  const view = ctx.critic ?? "suggestions";
+  // Footnotes: a number at each reference and the notes listed at the foot,
+  // still as markdown, so the steps below render a note's words like any others.
+  const noted = convertFootnotes(resolved, view);
   // The shared composable-grammar pipeline (callouts, spans, divs, bignums, with
   // code masked) plus wikilinks and a heading-attribute strip, so a document
   // reads exactly like a deck slide.
-  const withLinks = applyGrammar(resolved, { wikilinks: true, afterConvert: stripPandocAttrs });
+  const withLinks = applyGrammar(noted, { wikilinks: true, afterConvert: stripPandocAttrs });
 
   let body = withLinks;
   let references = "";
@@ -56,7 +61,7 @@ export function renderDocumentHtml(markdown: string, ctx: RenderContext): string
     references = formatReferenceList(usedKeys, ctx.bibLib);
   }
 
-  const withCritic = renderCriticView(body, ctx.critic ?? "suggestions");
+  const withCritic = renderCriticView(body, view);
   const raw = (marked.parse(withCritic, { async: false }) as string) + references;
   return sizeTables(DOMPurify.sanitize(raw));
 }

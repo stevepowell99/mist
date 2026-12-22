@@ -5,6 +5,7 @@ import { closeCutSpans, renderCriticHtml } from "~/lib/critic";
 import { insertPosAnchors } from "~/lib/source-anchors";
 import { convertCitations, type BibLibrary } from "~/lib/citations";
 import { rewriteImagesWith } from "~/lib/asset-urls";
+import { markNotes } from "~/lib/footnotes";
 
 /** Render a slide fragment's markdown to styled HTML for a thumbnail, the same
  *  way the document Preview does: the house grammar is global CSS, so a `.preview`
@@ -26,16 +27,19 @@ export function slideThumbHtml(md: string): string {
  *  APA from `bib`, at the same point in the pipeline as the document preview
  *  (render-document.ts); the deck's References slide is reveal's alone. Images
  *  take their src from `resolve` (the document's asset proxy), after the
- *  anchors are placed, so a long URL moves no anchor. */
+ *  anchors are placed, so a long URL moves no anchor. A part of a document
+ *  shows its footnotes by the document's numbers (`notes`, `noteNumbers`); a
+ *  deck's slide is given none, since a deck does not render footnotes. */
 export function slideLiveHtml(
   source: string,
   bib: BibLibrary | null = null,
   resolve: (src: string) => string = (s) => s,
+  notes: ReadonlyMap<string, number> | null = null,
 ): string {
   // A suggestion the slide split cut shows its share on each slide, marked up.
   const { text, shift } = closeCutSpans(source);
   const anchored = rewriteImagesWith(insertPosAnchors(text, -shift), resolve);
-  const converted = applyGrammar(anchored, { afterConvert: stripPandocAttrs });
+  const converted = applyGrammar(notes ? markNotes(anchored, notes) : anchored, { afterConvert: stripPandocAttrs });
   const cited = bib ? convertCitations(converted, bib).text : converted;
   const withCritic = renderCriticHtml(cited);
   return DOMPurify.sanitize(marked.parse(withCritic, { async: false }) as string);

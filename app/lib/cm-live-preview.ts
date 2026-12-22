@@ -28,7 +28,9 @@ import { editorParser } from "./cm-markdown";
 import { tags } from "@lezer/highlight";
 import type { SyntaxNode, SyntaxNodeRef, Tree } from "@lezer/common";
 import { MERMAID_START, runMermaid } from "./mermaid";
-import { criticSpans, markdownStart, type CriticSpan } from "./critic";
+import { criticSpans, markdownStart, type CriticSpan, type CriticView } from "./critic";
+import { noteKey, noteNumbers, scanNotes, type Notes } from "./footnotes";
+import { readingViewFacet } from "./reading";
 import {
   CALLOUT_ALIAS,
   divFence,
@@ -131,6 +133,9 @@ interface Ctx {
   /** What shows as written (`shownSource`), or null: a hidden range or block
    *  overlapping it. */
   shown?: Shown | null;
+  /** The document's footnotes (`scanNotes`), from the whole text, since a
+   *  note's number depends on every reference before it. */
+  footnotes: Notes;
 }
 
 /** A stretch of the text Live view shows as written: the caret an edit left
@@ -415,14 +420,28 @@ function collect(tree: Tree, ctx: Ctx, from: number, to: number): HideRange[] {
     add(w.to - 2, w.to); // `]]`
   }
 
-  // A footnote, `[^1]` and its `[^1]:` definition. Nothing here renders
-  // footnotes (the Preview pane's `marked` has no extension for them), so the
-  // markup stays visible; claiming it stops the parser's link brackets, which
-  // is what `[^1]` looks like to it, from being hidden and leaving a bare `^1`.
-  for (const m of slice.matchAll(/\[\^[^[\]\n]+\]/g)) {
-    const start = from + (m.index ?? 0);
-    if (inCode(start)) continue;
-    claimed.push({ from: start, to: start + m[0].length });
+  // A footnote. A reference to a numbered note, `[^name]`, shows as the number
+  // the rendered page gives it. The note's definition stays where it is
+  // written and is edited there: its `[^name]: ` label becomes the number, as
+  // the line's prefix, and its lines are set as a note. A reference without a
+  // note, and a note the text never refers to, show as typed; claiming them
+  // keeps the parser's link brackets, which is what `[^name]` looks like to it,
+  // from being hidden and leaving a bare `^name`.
+  for (const r of ctx.footnotes.refs) {
+    if (r.to < from || r.from > to) continue;
+    claimed.push({ from: r.from, to: r.to });
+    if (r.n !== null) add(r.from, r.to, { text: { value: String(r.n), cls: "cm-lp-fnref" } });
+  }
+  for (const d of ctx.footnotes.defs) {
+    if (d.to < from || d.from > to) continue;
+    claimed.push(d.label);
+    if (d.n === null) continue;
+    add(d.label.from, d.label.to, { text: { value: String(d.n), cls: "cm-lp-fndef" } }, true);
+    for (let p = Math.max(d.from, from); p <= Math.min(d.to, to); ) {
+      const line = ctx.lineAt(p);
+      add(line.from, line.from, { line: "cm-lp-fnline" });
+      p = line.to + 1;
+    }
   }
 
   // Obsidian's highlight, `==like this==`, which the markdown parser does not
@@ -508,7 +527,27 @@ function collect(tree: Tree, ctx: Ctx, from: number, to: number): HideRange[] {
   return shown ? kept.filter((r) => !(isHiding(r) && isShown(r, shown))) : kept;
 }
 
-function textCtx(text: string, notes: boolean, bib: BibLibrary | null, shown: Shown | null = null): Ctx {
+/**
+ * The footnotes Live view draws. A deck draws none, as its slides do not: a
+ * slide has no foot to list them at, so there every one shows as typed.
+ */
+function liveNotes(text: string, reading: CriticView): Notes {
+  const notes = scanNotes(text, reading);
+  if (!notes.count || !isSlideDeck(text)) return notes;
+  return {
+    refs: notes.refs.map((r) => ({ ...r, n: null })),
+    defs: notes.defs.map((d) => ({ ...d, n: null })),
+    count: 0,
+  };
+}
+
+function textCtx(
+  text: string,
+  notes: boolean,
+  bib: BibLibrary | null,
+  shown: Shown | null = null,
+  reading: CriticView = "suggestions",
+): Ctx {
   const lineStarts = [0];
   for (let i = 0; i < text.length; i++) if (text[i] === "\n") lineStarts.push(i + 1);
   return {
@@ -529,6 +568,7 @@ function textCtx(text: string, notes: boolean, bib: BibLibrary | null, shown: Sh
     notes,
     bib,
     shown,
+    footnotes: liveNotes(text, reading),
   };
 }
 
@@ -536,14 +576,16 @@ function textCtx(text: string, notes: boolean, bib: BibLibrary | null, shown: Sh
  * The hide decision as a pure function: parse `text` and return what Live view
  * hides. Same logic the plugin runs. `inlineComments` keeps a comment's words
  * (the local editor, where the text is the comment's only copy); `shown` is
- * what shows as written (`shownSource`).
+ * what shows as written (`shownSource`); `reading` is the reading view, whose
+ * text the footnotes are numbered from.
  */
 export function hideRanges(
   text: string,
-  opts: { bib?: BibLibrary | null; inlineComments?: boolean; shown?: Shown | null } = {},
+  opts: { bib?: BibLibrary | null; inlineComments?: boolean; shown?: Shown | null; reading?: CriticView } = {},
 ): HideRange[] {
   const tree = editorParser.parse(text);
-  return collect(tree, textCtx(text, !opts.inlineComments, opts.bib ?? null, opts.shown ?? null), 0, text.length);
+  const ctx = textCtx(text, !opts.inlineComments, opts.bib ?? null, opts.shown ?? null, opts.reading);
+  return collect(tree, ctx, 0, text.length);
 }
 
 export interface SlidePart {
@@ -1135,6 +1177,16 @@ function docCritic(doc: Text): CriticSpan[] {
 
 const notesFacet = Facet.define<boolean, boolean>({ combine: (v) => v[0] ?? true });
 
+/** The document's footnotes as the reading view in force numbers them,
+ *  scanned once per document version and view. */
+const footnoteCache = new WeakMap<Text, Partial<Record<CriticView, Notes>>>();
+function docFootnotes(state: EditorState): Notes {
+  const view = state.facet(readingViewFacet);
+  let byView = footnoteCache.get(state.doc);
+  if (!byView) footnoteCache.set(state.doc, (byView = {}));
+  return (byView[view] ??= liveNotes(state.doc.toString(), view));
+}
+
 function stateCtx(state: EditorState): Ctx {
   return {
     read: (a, b) => state.doc.sliceString(a, b),
@@ -1146,6 +1198,7 @@ function stateCtx(state: EditorState): Ctx {
     notes: state.facet(notesFacet),
     bib: bibOf(state),
     shown: shownSource(state),
+    footnotes: docFootnotes(state),
   };
 }
 
@@ -1375,6 +1428,8 @@ const livePlugin = (resolveSrc: (src: string) => string) =>
           u.viewportChanged ||
           tree !== this.tree ||
           bibOf(u.state) !== bibOf(u.startState) ||
+          // Final and Original number the footnotes of the text they show.
+          u.state.facet(readingViewFacet) !== u.startState.facet(readingViewFacet) ||
           !sameShown(shownSource(u.state), shownSource(u.startState))
         ) {
           this.built = build(u.view, resolveSrc);
@@ -1431,12 +1486,23 @@ class BlockWidget extends WidgetType {
     readonly from: number,
     readonly bib: BibLibrary | null,
     readonly resolve: (src: string) => string,
+    /** The document's footnote numbers, for a table's cells. */
+    readonly notes: ReadonlyMap<string, number> | null,
   ) {
     super();
     this.drawn = kind === "table" ? rewriteImagesWith(source, resolve) : source;
+    this.noteKey = kind === "table" && notes ? noteKey(source, notes) : "";
   }
+  /** The footnote numbers the table shows (`noteKey`). */
+  readonly noteKey: string;
   eq(other: BlockWidget) {
-    return other.source === this.source && other.drawn === this.drawn && other.kind === this.kind && other.bib === this.bib;
+    return (
+      other.source === this.source &&
+      other.drawn === this.drawn &&
+      other.kind === this.kind &&
+      other.bib === this.bib &&
+      other.noteKey === this.noteKey
+    );
   }
   toDOM(view: EditorView) {
     const wrap = document.createElement("div");
@@ -1444,7 +1510,7 @@ class BlockWidget extends WidgetType {
     if (this.kind === "table") {
       // The house render, so a cell's spans, icons and suggestions show as they do in Preview.
       wrap.classList.add("preview");
-      wrap.innerHTML = sizeTables(slideLiveHtml(this.source, this.bib, this.resolve));
+      wrap.innerHTML = sizeTables(slideLiveHtml(this.source, this.bib, this.resolve, this.notes));
     } else if (this.kind === "mermaid" || this.kind === "code") {
       const pre = document.createElement("pre");
       const code = document.createElement("code");
@@ -1560,16 +1626,23 @@ class SlideWidget extends WidgetType {
     readonly bib: BibLibrary | null,
     readonly resolve: (src: string) => string,
     readonly frame: DeckFrame | null,
+    /** The document's footnote numbers, for a part of a document; a slide
+     *  draws none. */
+    readonly notes: ReadonlyMap<string, number> | null,
   ) {
     super();
     this.drawn = rewriteImagesWith(source, resolve);
     this.section = frame ? slideSection(source, resolve) : null;
+    this.noteKey = notes ? noteKey(source, notes) : "";
   }
+  /** The footnote numbers the part shows (`noteKey`). */
+  readonly noteKey: string;
   eq(other: SlideWidget) {
     return (
       other.source === this.source &&
       other.drawn === this.drawn &&
       other.bib === this.bib &&
+      other.noteKey === this.noteKey &&
       JSON.stringify(other.section) === JSON.stringify(this.section) &&
       other.frame?.foot === this.frame?.foot &&
       other.frame?.footer === this.frame?.footer
@@ -1577,7 +1650,7 @@ class SlideWidget extends WidgetType {
   }
   toDOM(view: EditorView) {
     const wrap = document.createElement("div");
-    const html = slideLiveHtml(this.source, this.bib, this.resolve);
+    const html = slideLiveHtml(this.source, this.bib, this.resolve, this.notes);
     if (this.frame && this.section) this.drawStage(view, wrap, html, this.frame, this.section);
     else {
       wrap.className = "cm-lp-part preview font-serif";
@@ -1726,6 +1799,9 @@ function buildBlocks(state: EditorState): BlockState {
     const bib = bibOf(state);
     const resolve = state.facet(resolveSrcFacet);
     const frame = deck ? deckFrame(text) : null;
+    // A document's drawn parts and tables show its footnote numbers.
+    const footnotes = docFootnotes(state);
+    const notes = footnotes.count ? noteNumbers(footnotes) : null;
     const all: Range<Decoration>[] = [];
     const atoms = new RangeSetBuilder<Decoration>();
     for (const b of blocks) {
@@ -1733,8 +1809,8 @@ function buildBlocks(state: EditorState): BlockState {
         b.kind === "hide"
           ? null
           : b.kind === "slide" || b.kind === "part"
-            ? new SlideWidget(b.source, b.from, bib, resolve, b.kind === "slide" ? frame : null)
-            : new BlockWidget(b.source, b.kind, b.from, bib, resolve);
+            ? new SlideWidget(b.source, b.from, bib, resolve, b.kind === "slide" ? frame : null, notes)
+            : new BlockWidget(b.source, b.kind, b.from, bib, resolve, notes);
       const deco = widget ? Decoration.replace({ widget, block: true }) : hiddenBlock;
       all.push(deco.range(b.from, b.to));
       atoms.add(b.from, b.to, deco);
@@ -1777,6 +1853,7 @@ const blockField = StateField.define<BlockState>({
       !tr.docChanged &&
       syntaxTree(tr.startState) === syntaxTree(tr.state) &&
       bibOf(tr.startState) === bibOf(tr.state) &&
+      tr.startState.facet(readingViewFacet) === tr.state.facet(readingViewFacet) &&
       sameShown(shownSource(tr.startState), shownSource(tr.state)) &&
       tr.startState.facet(resolveSrcFacet) === tr.state.facet(resolveSrcFacet) &&
       !tr.effects.some((e) => e.is(assetsChanged))
@@ -1976,7 +2053,13 @@ const liveCopy = EditorView.clipboardOutputFilter.of((text, state) => {
   }
 });
 
-const EDIT_LABEL = { link: "Edit link", wiki: "Edit link", cite: "Edit citation", style: "Edit style" } as const;
+const EDIT_LABEL = {
+  link: "Edit link",
+  wiki: "Edit link",
+  cite: "Edit citation",
+  style: "Edit style",
+  note: "Edit footnote",
+} as const;
 
 /**
  * The box edited in place (`liveBox`) that holds the caret, as a style: its
@@ -1998,20 +2081,21 @@ export function boxAt(boxes: readonly LiveBox[], text: string, pos: number): (Hi
 
 /**
  * What Live view hides under the caret (`hiddenAt`: a link, a wikilink, a
- * citation, a style; else the box the caret is in, `boxAt`) shows its address
- * above it: a link's URL, to follow in a new tab, a wikilink's target (a link
- * to its Garden page when it carries a ((id)), `wikiLinkHref`), a citation's
- * keys, a style's classes. Edit shows the construct as written in
- * place with that address selected (`showHere`). Live view never shows these
- * in the text otherwise, so this is where they are read and changed without
- * opening Split.
+ * citation, a style, a footnote; else the box the caret is in, `boxAt`) shows
+ * its address above it: a link's URL, to follow in a new tab, a wikilink's
+ * target (a link to its Garden page when it carries a ((id)), `wikiLinkHref`),
+ * a citation's keys, a style's classes, and at a footnote's number the note's
+ * words. Edit shows the construct as written in place with that address
+ * selected (`showHere`). Live view never shows these in the text otherwise, so
+ * this is where they are read and changed without opening Split.
  */
 function linkTooltip(state: EditorState): Tooltip | null {
   const sel = state.selection.main;
   if (!sel.empty || state.selection.ranges.length !== 1) return null;
   const text = state.doc.toString();
   const link: (Hidden & { anchor?: number }) | null =
-    hiddenAt(text, syntaxTree(state), sel.head, bibOf(state)) ?? boxAt(state.field(blockField).boxes, text, sel.head);
+    hiddenAt(text, syntaxTree(state), sel.head, bibOf(state), docFootnotes(state)) ??
+    boxAt(state.field(blockField).boxes, text, sel.head);
   if (!link) return null;
   return {
     pos: link.anchor ?? link.from,
@@ -2025,8 +2109,8 @@ function linkTooltip(state: EditorState): Tooltip | null {
         a.target = "_blank";
         a.rel = "noopener noreferrer";
       }
-      a.textContent = link.address;
-      a.title = link.href ?? link.address;
+      a.textContent = link.label ?? link.address;
+      a.title = link.href ?? link.label ?? link.address;
       const edit = document.createElement("button");
       edit.type = "button";
       edit.textContent = EDIT_LABEL[link.kind];

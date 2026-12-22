@@ -2,6 +2,7 @@ import { findClusterBreak } from "@codemirror/state";
 import type { SyntaxNode, Tree } from "@lezer/common";
 import { criticSpans } from "./critic";
 import { citationSpans, type BibLibrary } from "./citations";
+import type { Notes } from "./footnotes";
 import { wikiLinkHref, wikiLinkSpans } from "./wikilinks";
 import type { HideRange } from "./cm-live-preview";
 
@@ -362,16 +363,21 @@ export interface Hidden {
   /** The construct, shown as written for editing (`showHere`). */
   from: number;
   to: number;
-  /** A markdown link, a wikilink, a citation (shown as its reference), or a
-   *  Pandoc style: a span's `[words]{.teal}` or an attribute block on its own. */
-  kind: "link" | "wiki" | "cite" | "style";
+  /** A markdown link, a wikilink, a citation (shown as its reference), a
+   *  Pandoc style: a span's `[words]{.teal}` or an attribute block on its own,
+   *  or a footnote: a reference shown as its number, or its note's label. */
+  kind: "link" | "wiki" | "cite" | "style" | "note";
   /** What the tooltip shows and Edit selects: a link's URL (inside any angle
-   *  brackets), a wikilink's target, a citation's keys, a style's classes. */
+   *  brackets), a wikilink's target, a citation's keys, a style's classes, a
+   *  footnote's name. */
   address: string;
   addressFrom: number;
   /** Where a link goes, to follow from the tooltip: a link's URL, a
    *  wikilink's published page (`wikiLinkHref`). */
   href?: string;
+  /** What the tooltip shows where that is not the address: at a footnote's
+   *  reference, the note's words. */
+  label?: string;
 }
 
 /**
@@ -380,9 +386,17 @@ export interface Hidden {
  * edit them in place. The markdown parser reads a wikilink, a citation's
  * brackets and a span as link labels without a URL, so each is found first.
  * Citations count only with the document's library, since without one they
- * show as written.
+ * show as written. Footnotes count only where they are numbered (`notes`, the
+ * document's `scanNotes`): a reference shows its note's words, and the label
+ * of a note's definition its name.
  */
-export function hiddenAt(text: string, tree: Tree, pos: number, bib?: BibLibrary | null): Hidden | null {
+export function hiddenAt(
+  text: string,
+  tree: Tree,
+  pos: number,
+  bib?: BibLibrary | null,
+  notes?: Notes | null,
+): Hidden | null {
   const lineFrom = text.lastIndexOf("\n", pos - 1) + 1;
   const nl = text.indexOf("\n", pos);
   const line = text.slice(lineFrom, nl < 0 ? text.length : nl);
@@ -393,6 +407,20 @@ export function hiddenAt(text: string, tree: Tree, pos: number, bib?: BibLibrary
     address: text.slice(addressFrom, addressTo),
     addressFrom,
   });
+
+  // A footnote's reference is drawn as one atom, so the caret is only ever
+  // against it; its name is the text between `[^` and `]`.
+  for (const r of notes?.refs ?? []) {
+    if (r.n === null || pos < r.from || pos > r.to) continue;
+    const def = notes?.defs.find((d) => d.n === r.n);
+    const words = def ? text.slice(def.label.to, def.to).replace(/\s+/g, " ").trim() : "";
+    return { ...at(r.from, r.to, "note", r.from + 2, r.to - 1), ...(words ? { label: words } : {}) };
+  }
+  for (const d of notes?.defs ?? []) {
+    if (d.n === null || pos < d.label.from || pos > d.label.to) continue;
+    const open = text.indexOf("[^", d.label.from) + 2;
+    return at(d.label.from, d.label.to, "note", open, text.indexOf("]", open));
+  }
 
   for (const w of wikiLinkSpans(line, lineFrom)) {
     if (w.embed || pos <= w.from || pos > w.to || inCodeAt(tree, w.from)) continue;

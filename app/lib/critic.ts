@@ -143,7 +143,7 @@ function rewriteSpans(text: string, render: (s: CriticSpan, inner: string) => st
  *  after: a heading's hashes, a list marker, a quote's `>`. */
 const BLOCK_MARKER = /^ {0,3}(?:#{1,6}[ \t]+|[-*+][ \t]+|\d{1,9}[.)][ \t]+|>[ \t]?)/;
 /** A line that starts a block even straight after a line of a paragraph. */
-const BLOCK_START = /^ {0,3}(?:#{1,6}(?:[ \t]|$)|[-*+][ \t]|>|```|~~~)/;
+export const BLOCK_START = /^ {0,3}(?:#{1,6}(?:[ \t]|$)|[-*+][ \t]|>|```|~~~)/;
 
 const lineStartOf = (text: string, p: number) => text.lastIndexOf("\n", p - 1) + 1;
 const lineEndOf = (text: string, p: number) => {

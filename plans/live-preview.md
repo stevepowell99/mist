@@ -134,5 +134,17 @@ A sweep of Obsidian's own syntax against this layer, prompted by `---` not showi
 
 CriticMarkup's own highlight is `{==...==}` and stays literal: the converter skips a `==` touching a brace, and everything inside a CriticMarkup span was already dropped from the hide set.
 
-Deliberately still literal, in both this layer and the Preview pane, so the two agree: LaTeX (`$x$`, `$$x$$`), footnotes (`[^1]` and its definition, which this layer now claims so the parser does not hide the brackets and leave a bare `^1`), `%%comments%%`, `#tags`, block ids (`^abc123`) and definition lists. Each needs a renderer first; adding one to the editor alone would make the editor and the Preview disagree, which is the fault this layer is meant to avoid.
+Deliberately still literal, in both this layer and the Preview pane, so the two agree: LaTeX (`$x$`, `$$x$$`), `%%comments%%`, `#tags`, block ids (`^abc123`) and definition lists. Each needs a renderer first; adding one to the editor alone would make the editor and the Preview disagree, which is the fault this layer is meant to avoid.
+
+### Footnotes
+
+A document's footnotes (`[^name]` and `[^name]: the note`) are rendered in both layers from one reading of the syntax, `scanNotes` in `app/lib/footnotes.ts`, so the numbers agree.
+
+- A reference to a numbered note is drawn as its superscript number, an atom like a citation. The caret's tooltip shows the note's words and offers Edit footnote, which shows `[^name]` as typed with the name selected.
+- A definition stays where it is written and is edited there. Its `[^name]: ` label is drawn as the note's number, as the line's prefix (so Backspace at the start of the note removes the label, as it removes a heading's hashes), and each line of the note takes the class `cm-lp-fnline`. This layer draws no list of notes at the foot: the Preview pane and the PDF move the notes there, and the editor keeps each beside the text it belongs to.
+- A reference without a definition, and a definition the text never refers to, show as typed. Both are still claimed, so the parser does not hide the brackets and leave a bare `^name`.
+- A drawn part or table of a document shows the document's numbers (`markNotes`, through `slideLiveHtml`); a deck draws none.
+- Final and Original number the notes of the text they show (`readingViewFacet`).
+
+What each reader sees, and the rules for a definition, are in `docs/markdown-and-criticmarkup.md`, "Footnotes".
 

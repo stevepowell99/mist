@@ -31,3 +31,27 @@ export function openExternalLink(e: MouseEvent): void {
   a.target = "_blank";
   a.rel = "noopener noreferrer";
 }
+
+/**
+ * A click on a footnote's number in a rendered document (`footnotes.ts`) goes
+ * to its note, and a click on a note's arrow back to the reference, by
+ * scrolling the page the document is drawn in. The address is left alone:
+ * followed as a link, the fragment would be written into the editor's own URL.
+ */
+export function followNoteLink(e: MouseEvent): void {
+  if (e.defaultPrevented || e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+  const a = e.target instanceof Element ? e.target.closest('.preview a[href^="#fn"]') : null;
+  const id = a?.getAttribute("href")?.slice(1);
+  const target = id ? a?.closest(".preview")?.querySelector(`[id="${id}"]`) : null;
+  if (!target) return;
+  e.preventDefault();
+  target.scrollIntoView({ block: "center" });
+}
+
+/** The app's one listener for a click on a link a document draws, installed
+ *  in `root.tsx`: a footnote's link within the page, then a link to another
+ *  site. */
+export function followLink(e: MouseEvent): void {
+  followNoteLink(e);
+  openExternalLink(e);
+}
