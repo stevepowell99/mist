@@ -56,6 +56,7 @@ import {
   breakOutside,
   copyText,
   deleteForwardAt,
+  drawnAutolinkAt,
   hiddenAt,
   inCodeAt,
   keepMarks,
@@ -216,6 +217,14 @@ function collect(tree: Tree, ctx: Ctx, from: number, to: number): HideRange[] {
     }
   };
   const inline = (parent: { from: number; to: number }) => !crossesCritic(ctx, parent.from, parent.to);
+  /** An autolink shows its address as a link's words: the brackets go. */
+  const autolink = (n: SyntaxNode) => {
+    const a = drawnAutolinkAt(n, ctx.read, ctx.footnotes);
+    if (!a || !inline(a)) return;
+    add(a.from, a.from + 1);
+    add(a.from + 1, a.to - 1, { mark: "cm-lp-link" });
+    add(a.to - 1, a.to);
+  };
 
   tree.iterate({
     from,
@@ -256,12 +265,19 @@ function collect(tree: Tree, ctx: Ctx, from: number, to: number): HideRange[] {
           }
           return;
         }
+        case "Autolink":
+          autolink(n.node);
+          return;
         case "LinkMark":
         case "URL":
         case "LinkTitle":
           // A Link only. An image's own marks are handled by the Image branch,
           // which replaces the whole thing with the picture.
           if (parent.name === "Link" && inline(parent) && !bareLabel(parent, ctx)) add(n.from, n.to);
+          // A note that is only an address, `[^name]: <https://…>`, which the
+          // parser reads as a link reference definition: its `URL` holds the
+          // autolink, brackets and all. The note's label is the footnote's.
+          else if (n.name === "URL" && parent.name === "LinkReference") autolink(n.node);
           return;
         case "ListMark": {
           // A bullet list's `-`, `*` or `+` becomes a real bullet, taking the
@@ -1456,7 +1472,8 @@ const liveHighlight = HighlightStyle.define([
   { tag: tags.emphasis, fontStyle: "italic" },
   { tag: tags.strikethrough, textDecoration: "line-through" },
   { tag: tags.monospace, fontFamily: "var(--font-mono)", fontSize: "0.9em" },
-  { tag: tags.url, color: "var(--color-muted)" },
+  // A class, not a colour, so an autolink's address takes the link colour (app.css).
+  { tag: tags.url, class: "cm-lp-url" },
 ]);
 
 /**

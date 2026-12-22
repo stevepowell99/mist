@@ -473,10 +473,17 @@ body {
   margin: 0.35em 0;
 }
 /* A link's words, and a wikilink's, take the link colour; a citation shows the
-   reference it stands for. */
+   reference it stands for. An address shown as typed is muted, except an
+   autolink's, which is its link's words. */
 .cm-lp-link,
 .cm-lp-wikilink {
   color: var(--color-coral);
+}
+.cm-lp-url {
+  color: var(--color-muted);
+}
+.cm-lp-link .cm-lp-url {
+  color: inherit;
 }
 .cm-lp-cite {
   color: var(--color-muted);

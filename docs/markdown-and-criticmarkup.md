@@ -12,6 +12,10 @@ A document is the text of one markdown file: its frontmatter, its body, every su
 
 - LaTeX, definition lists and Obsidian's `%%comments%%`, `#tags` and block ids show as typed.
 
+### Autolinks
+
+An address written between angle brackets, `<https://example.org/page/>`, is an autolink; so is an email address, `<name@example.org>`. Preview, Split and the PDF show it as a link to that address (an email address as a `mailto:` link). Live view shows the address without its brackets, in the link colour; with the caret in or just after it, the tooltip offers the address to follow and Edit link, which shows the brackets again with the address selected. A footnote whose note is only an address, `[^github]: <https://example.org/plugins>`, shows in Live view as the note's number followed by the address as a link. An address written without brackets, `https://example.org/`, is a link in Preview and the PDF but shows as typed in Live view.
+
 ### Footnotes
 
 A document's footnotes are written as Pandoc and GitHub write them: a reference `[^name]` in the text and a definition `[^name]: the note` on a line of its own. The file keeps both exactly as typed; only the display changes.

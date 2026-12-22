@@ -49,6 +49,23 @@ describe("live view hides the inline marks", () => {
     expect(links.every((r) => (r.show as { mark: string }).mark === "cm-lp-link")).toBe(true);
   });
 
+  it("shows an autolink's address as a link's words, without its angle brackets", () => {
+    const text = "See <https://example.org/page/> or write to <name@example.org>.\n";
+    expect(hidden(text)).toEqual(["<", ">", "<", ">"]);
+    const links = hideRanges(text).filter((r) => r.show && "mark" in r.show);
+    expect(links.map((r) => [text.slice(r.from, r.to), (r.show as { mark: string }).mark])).toEqual([
+      ["https://example.org/page/", "cm-lp-link"],
+      ["name@example.org", "cm-lp-link"],
+    ]);
+  });
+
+  it("leaves an autolink in code as typed, and an address that is not one", () => {
+    expect(hidden("A `<https://example.org/>` here.\n")).toEqual(["`", "`"]);
+    expect(hideRanges("```\n<https://example.org/>\n```\n").filter((r) => r.show && "mark" in r.show)).toEqual([]);
+    // A link reference definition draws nothing on the page, so it shows as typed.
+    expect(hideRanges("[ref]: <https://example.org/r>\n")).toEqual([]);
+  });
+
   it("merges touching hidden marks into one range", () => {
     expect(hidden("A _**both**_ word.\n")).toEqual(["_**", "**_"]);
   });

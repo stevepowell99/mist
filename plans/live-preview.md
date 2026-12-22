@@ -148,3 +148,14 @@ A document's footnotes (`[^name]` and `[^name]: the note`) are rendered in both 
 
 What each reader sees, and the rules for a definition, are in `docs/markdown-and-criticmarkup.md`, "Footnotes".
 
+### Autolinks
+
+An autolink, `<https://example.org/page/>` or `<name@example.org>`, is drawn as a link's words: the angle brackets are hidden and the address takes the link colour (`cm-lp-link`), as the Preview pane and the PDF show it as a link.
+
+- In running text the parser gives an `Autolink` node, whose brackets are its two `LinkMark`s.
+- A note that is only an address, `[^github]: <https://example.org/plugins>`, the parser reads as a link reference definition, whose `URL` node includes the brackets. Its address is drawn the same way when the footnotes (`scanNotes`) say the line is a note's definition; the note's label is drawn as its number, as for any note. An ordinary reference definition, `[ref]: <https://…>`, shows as typed, since the rendered page prints nothing for it.
+- The one reading of both shapes is `autolinkAt` in `app/lib/live-edit.ts`, and `drawnAutolinkAt` decides which ones Live view draws. The highlight gives an address the class `cm-lp-url`, which is muted on its own and takes the link colour inside a link's words.
+- With the caret in or just after one, the tooltip offers the address to follow (an email address as `mailto:`, as `marked` links it) and Edit link, which shows the autolink as written with its address selected.
+- The editing rules treat the brackets as a span's marks: a deletion that cuts into the address keeps them, deleting the whole address takes them too, and Enter at the end of the address goes after the hidden `>`. A copy of part of the address is plain text, without the brackets.
+- An autolink in code stays as typed, since the parser reads none there. A bare address, written without brackets (`https://example.org/`), which GFM and the rendered page also make a link, is still shown as typed, in the muted colour.
+

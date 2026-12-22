@@ -2,6 +2,7 @@ import { findClusterBreak } from "@codemirror/state";
 import type { SyntaxNode, Tree } from "@lezer/common";
 import { criticSpans } from "./critic";
 import { citationSpans, type BibLibrary } from "./citations";
+import { editorParser } from "./cm-markdown";
 import type { Notes } from "./footnotes";
 import { wikiLinkHref, wikiLinkSpans } from "./wikilinks";
 import type { HideRange } from "./cm-live-preview";
@@ -181,8 +182,47 @@ export function safeInsert(
   return { from, to, insert: lead + insert + (below ? "\n" : ""), cursor: from + lead.length + insert.length };
 }
 
+/**
+ * An autolink, `<https://example.org/page/>` or `<name@example.org>`, at a
+ * node of the tree: the construct, its angle brackets included, or null. In
+ * running text the parser gives an `Autolink` node. A line that is only
+ * `[label]: <address>` it reads as a link reference definition, whose `URL`
+ * node holds the brackets; that counts when the parser reads the bracketed
+ * text on its own as an autolink, as the rendered page then does.
+ */
+export function autolinkAt(node: SyntaxNode, read: (from: number, to: number) => string): { from: number; to: number } | null {
+  if (node.name === "Autolink") return { from: node.from, to: node.to };
+  if (node.name !== "URL" || node.parent?.name !== "LinkReference") return null;
+  const src = read(node.from, node.to);
+  if (src[0] !== "<") return null;
+  const inner = editorParser.parse(src).topNode.firstChild?.firstChild;
+  return inner?.name === "Autolink" && inner.from === 0 && inner.to === src.length ? { from: node.from, to: node.to } : null;
+}
+
+/**
+ * An autolink Live view draws as a link (`autolinkAt`): any in running text,
+ * and in a link reference definition only a footnote's, whose note is only the
+ * address (`notes`, the document's `scanNotes`). Any other reference
+ * definition shows as typed, since the rendered page prints nothing for it.
+ */
+export function drawnAutolinkAt(
+  node: SyntaxNode,
+  read: (from: number, to: number) => string,
+  notes: Notes | null | undefined,
+): { from: number; to: number } | null {
+  const a = autolinkAt(node, read);
+  if (!a || node.name === "Autolink") return a;
+  return notes?.defs.some((d) => a.from >= d.label.to && a.to <= d.to) ? a : null;
+}
+
+/** Where an autolink's address goes, as the rendered page links it: an email
+ *  address, the one autolink without a scheme, to `mailto:`. */
+export function autolinkHref(address: string): string {
+  return /^[a-z][a-z0-9+.-]*:/i.test(address) ? address : `mailto:${address}`;
+}
+
 /** An inline span with marks around its text: emphasis, strong, strikethrough,
- *  inline code, a link, or a CriticMarkup span. */
+ *  inline code, a link, an autolink, or a CriticMarkup span. */
 interface Wrap {
   from: number;
   to: number;
@@ -191,22 +231,28 @@ interface Wrap {
   close: { from: number; to: number };
   /** Marks between the two, kept like them: a substitution's `~>`. */
   inner: { from: number; to: number }[];
-  critic: boolean;
+  /** A copy that cuts into the span leaves its marks out rather than closing
+   *  it again: a suggestion's braces, which a paste must not open unclosed, and
+   *  an autolink's brackets, which around part of an address would make
+   *  another address. */
+  dropWhenCut: boolean;
 }
 
-function markWrap(node: SyntaxNode): Wrap | null {
+function markWrap(node: SyntaxNode, text: string): Wrap | null {
   if (/^(Emphasis|StrongEmphasis|Strikethrough|InlineCode)$/.test(node.name)) {
     const first = node.firstChild;
     const last = node.lastChild;
     if (!first || !last || first.from === last.from) return null;
-    return { from: node.from, to: node.to, open: { from: first.from, to: first.to }, close: { from: last.from, to: node.to }, inner: [], critic: false };
+    return { from: node.from, to: node.to, open: { from: first.from, to: first.to }, close: { from: last.from, to: node.to }, inner: [], dropWhenCut: false };
   }
   if (node.name === "Link") {
     const marks: SyntaxNode[] = [];
     for (let c = node.firstChild; c; c = c.nextSibling) if (c.name === "LinkMark") marks.push(c);
     if (marks.length < 2 || marks[0].from !== node.from) return null;
-    return { from: node.from, to: node.to, open: { from: marks[0].from, to: marks[0].to }, close: { from: marks[1].from, to: node.to }, inner: [], critic: false };
+    return { from: node.from, to: node.to, open: { from: marks[0].from, to: marks[0].to }, close: { from: marks[1].from, to: node.to }, inner: [], dropWhenCut: false };
   }
+  const a = autolinkAt(node, (x, y) => text.slice(x, y));
+  if (a) return { ...a, open: { from: a.from, to: a.from + 1 }, close: { from: a.to - 1, to: a.to }, inner: [], dropWhenCut: true };
   return null;
 }
 
@@ -217,7 +263,7 @@ function wrapsOver(text: string, tree: Tree, from: number, to: number): Wrap[] {
     from,
     to,
     enter: (n) => {
-      const w = markWrap(n.node);
+      const w = markWrap(n.node, text);
       if (w) out.push(w);
     },
   });
@@ -229,7 +275,7 @@ function wrapsOver(text: string, tree: Tree, from: number, to: number): Wrap[] {
       open: { from: s.from, to: s.contentFrom },
       close: { from: s.contentTo, to: s.to },
       inner: s.sep ? [s.sep] : [],
-      critic: true,
+      dropWhenCut: true,
     });
   }
   return out.filter((w) => w.from < to && w.to > from).sort((a, b) => a.to - a.from - (b.to - b.from));
@@ -325,18 +371,19 @@ export function breakOutside(m: LiveModel, tree: Tree, pos: number): number {
 /**
  * The text a copy of [from, to] puts on the clipboard: the markdown of the
  * selection, with each span it cuts into closed again (a copy from the middle
- * of a bold word is bold), and the delimiters of a CriticMarkup span it cuts
- * into left out, so a paste can never open a suggestion it does not close.
+ * of a bold word is bold), and the delimiters of a CriticMarkup span or an
+ * autolink it cuts into left out (`dropWhenCut`), so a paste can never open a
+ * suggestion it does not close, and part of an address copies as plain text.
  */
 export function copyText(text: string, tree: Tree, from: number, to: number): string {
   const wraps = wrapsOver(text, tree, from, to).filter((w) => !(from <= w.from && to >= w.to));
-  // Delimiters of cut CriticMarkup spans, dropped from the copied text.
+  // Delimiters of the cut spans that drop them, left out of the copied text.
   const drop: { from: number; to: number }[] = [];
   let head = "";
   let tail = "";
   // Outermost first, so the openings nest the right way round.
   for (const w of [...wraps].reverse()) {
-    if (w.critic) {
+    if (w.dropWhenCut) {
       for (const m of [w.open, ...w.inner, w.close]) if (m.from >= from && m.to <= to) drop.push(m);
       continue;
     }
@@ -363,17 +410,19 @@ export interface Hidden {
   /** The construct, shown as written for editing (`showHere`). */
   from: number;
   to: number;
-  /** A markdown link, a wikilink, a citation (shown as its reference), a
-   *  Pandoc style: a span's `[words]{.teal}` or an attribute block on its own,
-   *  or a footnote: a reference shown as its number, or its note's label. */
+  /** A markdown link or an autolink, a wikilink, a citation (shown as its
+   *  reference), a Pandoc style: a span's `[words]{.teal}` or an attribute
+   *  block on its own, or a footnote: a reference shown as its number, or its
+   *  note's label. */
   kind: "link" | "wiki" | "cite" | "style" | "note";
   /** What the tooltip shows and Edit selects: a link's URL (inside any angle
    *  brackets), a wikilink's target, a citation's keys, a style's classes, a
    *  footnote's name. */
   address: string;
   addressFrom: number;
-  /** Where a link goes, to follow from the tooltip: a link's URL, a
-   *  wikilink's published page (`wikiLinkHref`). */
+  /** Where a link goes, to follow from the tooltip: a link's URL, an email
+   *  autolink's `mailto:` (`autolinkHref`), a wikilink's published page
+   *  (`wikiLinkHref`). */
   href?: string;
   /** What the tooltip shows where that is not the address: at a footnote's
    *  reference, the note's words. */
@@ -435,6 +484,12 @@ export function hiddenAt(
     return at(c.from, c.to, "cite", c.from + (bracketed ? 1 : 0), c.to - (bracketed ? 1 : 0));
   }
   for (let n: SyntaxNode | null = tree.resolveInner(pos, -1); n; n = n.parent) {
+    // An autolink's address is its words, between brackets Live view hides.
+    const auto = drawnAutolinkAt(n, (a, b) => text.slice(a, b), notes);
+    if (auto) {
+      const h = at(auto.from, auto.to, "link", auto.from + 1, auto.to - 1);
+      return { ...h, href: autolinkHref(h.address) };
+    }
     if (n.name !== "Link") continue;
     const url = n.getChild("URL");
     if (url) {

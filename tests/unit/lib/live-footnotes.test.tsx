@@ -95,6 +95,33 @@ describe("a footnote in Live view", () => {
     expect(drawn(PAPER, "cm-lp-fnref", { reading: "original" }).map(([, n]) => n)).toEqual(["1", "2", "3", "4", "5", "1"]);
   });
 
+  it("draws a note that is only an address as the number and the address, as a link", () => {
+    // The parser reads `[^name]: <address>` as a link reference definition.
+    const text = "On GitHub.[^github]\n\n[^github]: <https://example.org/plugins>\n";
+    const shown = hideRanges(text).map((r) => [text.slice(r.from, r.to), r.show && "mark" in r.show ? r.show.mark : !!r.show]);
+    expect(shown).toEqual([
+      ["[^github]", true],
+      ["", true], // the note's line style
+      ["[^github]: ", true],
+      ["<", false],
+      ["https://example.org/plugins", "cm-lp-link"],
+      [">", false],
+    ]);
+    // In the paper: a note that is only an address, one that opens with one, and one that ends with one.
+    const links = hideRanges(PAPER).filter((r) => r.show && "mark" in r.show).map((r) => PAPER.slice(r.from, r.to));
+    expect(links).toEqual([
+      "https://example.org/open-format/",
+      "https://example.org/plugins",
+      "https://example.org/examples/health/",
+      "https://example.org/examples/ai-at-work/",
+    ]);
+  });
+
+  it("draws the address of a note the text never refers to as a link too, as the rendered page does", () => {
+    const text = "[^unused]: <https://example.org/u>\n";
+    expect(hideRanges(text).map((r) => text.slice(r.from, r.to))).toEqual(["<", "https://example.org/u", ">"]);
+  });
+
   it("draws none in a deck, whose slides have no foot to list them at", () => {
     const deck = "---\nformat: revealjs\n---\n\n## Slide\n\nA point.[^a]\n\n[^a]: Its note.\n";
     expect(hideRanges(deck).filter((r) => textOf(r))).toEqual([]);
@@ -121,6 +148,23 @@ describe("what the caret's tooltip offers at a footnote (hiddenAt)", () => {
     expect(text.slice(h.addressFrom, h.addressFrom + h.address.length)).toBe("github");
   });
 
+  it("offers the address of a note that is only one, to follow and to edit as a link", () => {
+    const end = text.indexOf("plugins>") + "plugins>".length;
+    for (const pos of [text.indexOf("example.org/plugins"), end]) {
+      const h = hiddenAt(text, tree, pos, null, notes)!;
+      expect([h.kind, h.address, h.href, text.slice(h.from, h.to)]).toEqual([
+        "link",
+        "https://example.org/plugins",
+        "https://example.org/plugins",
+        "<https://example.org/plugins>",
+      ]);
+      expect(text.slice(h.addressFrom, h.addressFrom + h.address.length)).toBe(h.address);
+    }
+    // Not where the document has no such note: an ordinary reference definition shows as typed.
+    const ref = "[ref]: <https://example.org/r>\n";
+    expect(hiddenAt(ref, editorParser.parse(ref), ref.indexOf("example"), null, scanNotes(ref))).toBeNull();
+  });
+
   it("offers nothing at a footnote that shows as typed", () => {
     const typed = "A mark[^nowhere] here.\n";
     expect(hiddenAt(typed, editorParser.parse(typed), typed.indexOf("]") + 1, null, scanNotes(typed))).toBeNull();
@@ -143,8 +187,12 @@ describe("a document with footnotes, in the editor", () => {
     const ed = mount(PAPER);
     try {
       expect(lines(ed)).toContain("The bundle's format is open (Causal Map Ltd, 2026a).1");
-      expect(lines(ed)).toContain("1A longer account of the format: <https://example.org/open-format/>");
-      expect(lines(ed)).toContain("2<https://example.org/plugins>");
+      expect(lines(ed)).toContain("1A longer account of the format: https://example.org/open-format/");
+      expect(lines(ed)).toContain("2https://example.org/plugins");
+      // Each address is a link's words, which take the link colour over the address's own.
+      expect([...ed.dom.querySelectorAll(".cm-lp-link .cm-lp-url")].map((e) => e.textContent)).toContain(
+        "https://example.org/plugins",
+      );
       expect(lines(ed)).toContain("A reference without a note[^nowhere] stays as typed.");
       expect(lines(ed)).toContain("[^unused]: A note the text never refers to.");
       expect([...ed.dom.querySelectorAll(".cm-lp-fnref")].map((e) => e.textContent)).toEqual(["1", "2", "3", "4", "5", "6", "1"]);
@@ -167,6 +215,23 @@ describe("a document with footnotes, in the editor", () => {
       expect(lines(ed).some((l) => l?.startsWith("The plugin is on GitHub[^github] (Causal Map Ltd, 2026b)"))).toBe(true);
       const sel = ed.state.selection.main;
       expect(ed.state.sliceDoc(sel.from, sel.to)).toBe("github");
+    } finally {
+      ed.destroy();
+    }
+  });
+
+  it("offers a note's address at the caret, and Edit link shows it as typed with the address selected", async () => {
+    const ed = mount(PAPER);
+    try {
+      ed.dispatch({ selection: { anchor: PAPER.indexOf("example.org/plugins") } });
+      await new Promise((r) => requestAnimationFrame(() => r(null)));
+      const tip = ed.dom.querySelector(".cm-lp-linktip");
+      expect(tip?.textContent).toBe("https://example.org/pluginsEdit link");
+      expect(tip?.querySelector("a")?.getAttribute("href")).toBe("https://example.org/plugins");
+      tip!.querySelector("button")!.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+      expect(lines(ed)).toContain("2<https://example.org/plugins>");
+      const sel = ed.state.selection.main;
+      expect(ed.state.sliceDoc(sel.from, sel.to)).toBe("https://example.org/plugins");
     } finally {
       ed.destroy();
     }

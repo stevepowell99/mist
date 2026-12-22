@@ -161,6 +161,15 @@ describe("deleting a selection in edit mode keeps the marks it cuts into", () =>
     expect(del("A {++new++} x", 6, 12)).toBe("A {++n++}x");
     expect(del("A {++n++} x", 5, 6)).toBe("A  x");
   });
+
+  it("does the same for an autolink's angle brackets", () => {
+    const text = "See <https://example.org/x> now";
+    // "x> n" selected: the hidden > stays, so the address is still a link.
+    expect(del(text, text.indexOf("x>"), text.indexOf("ow"))).toBe("See <https://example.org/>ow");
+    // The whole address deleted takes its brackets; typed over, it is the new address.
+    expect(del(text, 5, text.indexOf(">"))).toBe("See  now");
+    expect(del(text, 5, text.indexOf(">"), "https://example.org/y")).toBe("See <https://example.org/y> now");
+  });
 });
 
 describe("the caret never rests where typing would show markdown", () => {
@@ -240,6 +249,13 @@ describe("a copy closes the spans it cuts into", () => {
     expect(copy("A {++new++} x", 6, 13)).toBe("ew x");
     expect(copy("A {++new++} x", 0, 13)).toBe("A {++new++} x");
   });
+
+  it("copies part of an autolink's address as plain text, and the whole autolink as it is", () => {
+    const text = "See <https://example.org/x> now";
+    expect(copy(text, text.indexOf("example"), text.indexOf("/x"))).toBe("example.org");
+    expect(copy(text, 0, text.indexOf(".org"))).toBe("See https://example");
+    expect(copy(text, 4, text.indexOf(" now"))).toBe("<https://example.org/x>");
+  });
 });
 
 describe("what is hidden under the caret (hiddenAt)", () => {
@@ -264,6 +280,25 @@ describe("what is hidden under the caret (hiddenAt)", () => {
     });
     expect(under("S‸ee [the plan](https://example.com/x) now.")).toBeNull();
     expect(under("See [x‸](<a b.md>) now.")?.address).toBe("a b.md");
+  });
+
+  it("finds an autolink, in or against it, with its address to follow", () => {
+    expect(under("See <https://exa‸mple.org/x> now.")).toEqual({
+      kind: "link",
+      address: "https://example.org/x",
+      shown: "<https://example.org/x>",
+      href: "https://example.org/x",
+    });
+    expect(under("See <https://example.org/x>‸ now.")?.address).toBe("https://example.org/x");
+    // An email address goes to mail, as the rendered page links it.
+    expect(under("Write to <name@exa‸mple.org>.")).toEqual({
+      kind: "link",
+      address: "name@example.org",
+      shown: "<name@example.org>",
+      href: "mailto:name@example.org",
+    });
+    expect(under("S‸ee <https://example.org/x> now.")).toBeNull();
+    expect(under("A `<https://exa‸mple.org/>` here.")).toBeNull();
   });
 
   it("finds a wikilink and its target, with or without an alias, and a ((id)) its Garden page", () => {
@@ -326,6 +361,11 @@ describe("a line break at a span's edge (breakOutside)", () => {
 
   it("leaves nested spans together", () => {
     expect(at("A **[link|](u)** end")).toBe("A **[link](u)**| end");
+  });
+
+  it("goes after an autolink's hidden closing bracket", () => {
+    expect(at("See <https://example.org/x|> now")).toBe("See <https://example.org/x>| now");
+    expect(at("See <|https://example.org/x> now")).toBe("See |<https://example.org/x> now");
   });
 
   it("stays between a span's words, outside a span, and where the marks show", () => {
