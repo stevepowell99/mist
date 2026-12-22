@@ -53,6 +53,7 @@ const EDITOR: HelpRow[] = [
   { keys: [MOD, "Enter"], label: "Rebuild the deck preview now", only: "room" },
   { keys: [MOD, "B"], label: "Bold (wrap **)" },
   { keys: [MOD, "I"], label: "Italic (wrap *)" },
+  { keys: ["click"], label: "In a heading: choose its level, or make it ordinary text (select words in a paragraph to make its line a heading)" },
   { keys: ["select", "* _ ` = \" ( ["], label: "Wrap the selection in the pair" },
   { keys: [MOD, "click"], label: "Add another cursor" },
   { keys: [MOD, "D"], label: "Select the next occurrence" },

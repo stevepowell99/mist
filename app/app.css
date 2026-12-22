@@ -844,6 +844,13 @@ body {
   background: var(--color-chartreuse) !important;
   color: #1a1a1a !important;
 }
+.cm-sel-toolbar button.cm-sel-level {
+  padding: 5px 7px;
+}
+.cm-sel-toolbar button.cm-sel-level[aria-pressed="true"] {
+  background: #ffffff !important;
+  color: #1a1a1a !important;
+}
 /* The menu a click on a drawn component offers (`offerEdit`), at the pointer. */
 .cm-lp-editmenu {
   position: absolute;

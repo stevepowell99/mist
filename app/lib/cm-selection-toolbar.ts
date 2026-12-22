@@ -3,13 +3,14 @@ import { StateField, Transaction } from "@codemirror/state";
 import { resolveChange, textThreads, threadAt, type TextThread } from "./cm-comments";
 import { criticSpans, type CriticSpan } from "./critic";
 import { resolveAtCursor } from "./cm-suggestion-actions";
+import { headingLineAt, setHeadingLevel, type HeadingLine } from "./cm-heading";
 import { wrap } from "./cm-shortcuts";
 import { trustedClick } from "./trusted-click";
 
 /**
  * A floating toolbar over a selection, or over a cursor clicked onto a
- * suggestion or comment (the Google-Docs gesture), so
- * commenting and suggesting are discoverable without the sidebar. Unlike Docs or
+ * suggestion, comment or heading (the Google-Docs gesture), so commenting,
+ * suggesting and a heading's level are discoverable without the sidebar. Unlike Docs or
  * Word, the suggest actions work in ANY mode: CriticMarkup is literal text in the
  * Y.Text, so wrapping a range as `{-- --}` / `{++ ++}` is a normal edit, not a
  * separate "track changes" mode. Comment reuses the existing sidebar flow via a
@@ -133,6 +134,13 @@ function askLinkAddress(view: EditorView, dom: HTMLElement, from: number, to: nu
   input.focus();
 }
 
+/** The levels offered: ordinary text and 1 to 4, and in a deeper heading as far
+ *  as one below it. */
+function headingChoices(h: HeadingLine): number[] {
+  const deepest = Math.min(6, Math.max(4, h.level + 1));
+  return Array.from({ length: deepest + 1 }, (_, level) => level);
+}
+
 function buildToolbar(view: EditorView, canEdit: boolean): { dom: HTMLElement } {
   const dom = document.createElement("div");
   dom.className = "cm-sel-toolbar";
@@ -178,6 +186,23 @@ function buildToolbar(view: EditorView, canEdit: boolean): { dom: HTMLElement } 
     return { dom };
   }
 
+  // The line's heading level, one button each with the present one pressed. A
+  // click into a heading offers only these; a selection has the rest as well.
+  const heading = canEdit ? headingLineAt(view.state, from, to) : null;
+  if (heading) {
+    for (const level of headingChoices(heading)) {
+      add(
+        level ? `H${level}` : "Text",
+        level ? `Make this line a level ${level} heading` : "Make this line ordinary text",
+        () => setHeadingLevel(view, level),
+      );
+      const b = dom.lastChild as HTMLElement;
+      b.classList.add("cm-sel-level");
+      b.setAttribute("aria-pressed", String(level === heading.level));
+    }
+  }
+  if (from === to) return { dom };
+
   // Formatting, for the people who reach for a toolbar rather than Ctrl+B. It
   // writes literal markdown (`**`, `*`, backticks, a link), which is a plain
   // edit, so it is offered only to edit-role users; a suggest-only link keeps
@@ -214,7 +239,8 @@ function buildToolbar(view: EditorView, canEdit: boolean): { dom: HTMLElement } 
 
 /**
  * The toolbar shows over any selection, and over a bare cursor that a click put
- * on a suggestion or a comment, so their actions are a click away as in Docs.
+ * on a suggestion, a comment or a heading, so their actions are a click away as
+ * in Docs.
  * Only a click: a cursor that typing or the arrow keys leave inside one (typing
  * a suggestion is exactly that) would keep the bar over the words being typed.
  */
@@ -223,7 +249,11 @@ export function selectionToolbar(getCanEdit: () => boolean) {
     // A reading view (Final or Original) is read-only: nothing to accept, reject or comment on.
     if (state.readOnly) return [];
     const sel = state.selection.main;
-    if (sel.empty && !(byClick && onMarkup(state.doc.toString(), sel.head, getCanEdit()))) return [];
+    if (sel.empty) {
+      if (!byClick) return [];
+      const inHeading = getCanEdit() && !!headingLineAt(state, sel.head)?.level;
+      if (!inHeading && !onMarkup(state.doc.toString(), sel.head, getCanEdit())) return [];
+    }
     return [{ pos: sel.from, above: true, arrow: false, create: (view) => buildToolbar(view, getCanEdit()) }];
   };
   const field = StateField.define<readonly Tooltip[]>({
