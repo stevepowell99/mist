@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { parseBib, convertCitations, formatReferenceList } from "~/lib/citations";
+import { bibLibrary, parseBib, convertCitations, formatReferenceList } from "~/lib/citations";
 
 const BIB = `
 @article{powell2025,
@@ -38,6 +38,21 @@ describe("parseBib", () => {
   it("does not read urldate as date", () => {
     const z = parseBib("@misc{k,\n  urldate = {2023-01-02},\n  date = {2019-05}\n}");
     expect(z.get("k")?.year).toBe("2019");
+  });
+});
+
+describe("bibLibrary", () => {
+  it("is null for text without entries, so citations stay as typed", () => {
+    expect(bibLibrary("")).toBeNull();
+    expect(bibLibrary("  \n")).toBeNull();
+    expect(bibLibrary("% a comment, and no entry")).toBeNull();
+  });
+  it("is the parsed library otherwise", () => {
+    expect(bibLibrary(BIB)?.get("friese2019single")?.year).toBe("2019");
+  });
+  it("is what keeps an empty lookup from rendering every citation as (n.d.)", () => {
+    expect(convertCitations("[@k]", parseBib("")).text).toBe("(n.d.)");
+    expect(bibLibrary("")).toBeNull();
   });
 });
 

@@ -85,6 +85,17 @@ export function parseBib(text: string): BibLibrary {
   return lib;
 }
 
+/**
+ * A document's library from the BibTeX text found for it, or null when that
+ * text holds no entries. Null is the one spelling of "no library": every
+ * renderer leaves citations as typed without one, whereas an empty map would
+ * convert each `[@key]` to `(n.d.)`, as it does for a key the library lacks.
+ */
+export function bibLibrary(text: string): BibLibrary | null {
+  const lib = parseBib(text);
+  return lib.size ? lib : null;
+}
+
 function hrefFor(e: BibEntry): string | null {
   if (e.doi) {
     const d = e.doi.trim();

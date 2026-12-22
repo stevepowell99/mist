@@ -13,7 +13,7 @@ import { useQuietPoll } from "~/lib/useQuietPoll";
 import { driveAssetUrl } from "~/lib/asset-urls";
 import { extractCssPaths, extractBibPaths } from "~/lib/slides-build";
 import { parseCssClasses } from "~/lib/cm-classes";
-import { parseBib, type BibLibrary } from "~/lib/citations";
+import { bibLibrary, type BibLibrary } from "~/lib/citations";
 import { hasSuggestion, type CriticView } from "~/lib/critic";
 import { readingView } from "~/lib/reading";
 import { uploadImageFile } from "~/lib/image-paste";
@@ -596,7 +596,7 @@ export function DocumentProvider({
       for (const p of bibKey.split("|").filter(Boolean)) q.append("path", p);
       try {
         const res = await fetch(`/docs/${encodeURIComponent(docId)}/bib?${q}`);
-        if (res.ok && !cancelled) setBibLib(parseBib(await res.text()));
+        if (res.ok && !cancelled) setBibLib(bibLibrary(await res.text()));
       } catch {
         // no library available
       }

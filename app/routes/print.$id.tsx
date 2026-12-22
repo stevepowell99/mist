@@ -9,7 +9,7 @@ import { getDriveAccessToken, driveRead, driveConfigured } from "~/lib/google.se
 import { authorizeDoc, mintDeckToken, type DriveSessionEnv } from "~/lib/drive-access.server";
 import { verifyAssetToken } from "~/lib/session.server";
 import { bibForSource } from "~/lib/bib.server";
-import { parseBib } from "~/lib/citations";
+import { bibLibrary } from "~/lib/citations";
 import { renderDocumentHtml } from "~/lib/render-document";
 import { runMermaid } from "~/lib/mermaid";
 import { POS_ANCHOR_CSS } from "~/lib/source-anchors";
@@ -145,7 +145,7 @@ export default function PrintPage({ loaderData }: Route.ComponentProps) {
             drive,
             origin: window.location.origin,
             driveToken: assetToken,
-            bibLib: bib.trim() ? parseBib(bib) : null,
+            bibLib: bibLibrary(bib),
           }),
     [mounted, markdown, drive, assetToken, bib],
   );

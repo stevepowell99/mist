@@ -141,7 +141,7 @@ Citations resolve against BibTeX files in Google Drive (`findBibText`, `app/lib/
 1. Any `bibliography:` frontmatter path to a `.bib` file, resolved relative to the document's Drive folder (honoured first, so a deck can point at its library directly). A path to any other kind of file is ignored. In local mode an absolute path is accepted too.
 2. Otherwise gmist looks upwards: the document's folder and up to five folders above it, six in all, each with its `assets/` subfolder, are checked for any `.bib`. Every `.bib` found on the way up is merged; where two hold the same key, the nearer copy wins.
 
-Where no `.bib` can be found, citations stay as typed in the PDF, in the local editor and in a room without a Drive folder. In a Drive-bound room, the editor and Preview render each one as `(n.d.)`.
+Where no `.bib` can be found, or those found hold no entries, the document does not have a library and its citations stay as typed, in every view and in the PDF (`bibLibrary` in `app/lib/citations.ts`).
 
 ### The @ picker
 

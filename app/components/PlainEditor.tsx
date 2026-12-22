@@ -51,7 +51,7 @@ import OutlinePanel from "~/components/OutlinePanel";
 import { assetsChanged, livePreview } from "~/lib/cm-live-preview";
 import { resolveAssetSrc, type AssetCtx } from "~/lib/asset-urls";
 import { handleImagePaste, uploadImageFile } from "~/lib/image-paste";
-import { parseBib, type BibLibrary } from "~/lib/citations";
+import { bibLibrary, type BibLibrary } from "~/lib/citations";
 import { deckLiveCss, extractBibPaths } from "~/lib/slides-build";
 import { useFileSync, type FileSyncBuffer, type RecoveryCopy } from "~/lib/useFileSync";
 import { rawFrontmatter } from "~/lib/thread-serialization";
@@ -332,7 +332,7 @@ export default function PlainEditor({
         const res = await fetch(`/drive/bib?${q}`);
         if (!res.ok || stopped) return;
         const raw = await res.text();
-        if (!stopped) setBibLib(raw.trim() ? parseBib(raw) : null);
+        if (!stopped) setBibLib(bibLibrary(raw));
       } catch {
         // no library is a normal state, not an error
       }

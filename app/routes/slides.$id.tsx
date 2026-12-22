@@ -6,7 +6,7 @@ import { getCloudflare } from "~/lib/cloudflare.server";
 import { getDriveAccessToken, driveRead, driveConfigured } from "~/lib/google.server";
 import { buildSlidesHtml } from "~/lib/slides-build";
 import { bibForSource } from "~/lib/bib.server";
-import { parseBib } from "~/lib/citations";
+import { bibLibrary } from "~/lib/citations";
 import { stripMistBanner } from "~/shared/mist-banner";
 import { ASSET_TOKEN_PLACEHOLDER, signAssetUrls, type DriveSessionEnv } from "~/lib/drive-access.server";
 
@@ -48,7 +48,7 @@ export async function loader({ params, request, context }: Route.LoaderArgs) {
     } else {
       source = await readRoomSource(env, id, docKey);
     }
-    const bibLib = bib.trim() ? parseBib(bib) : null;
+    const bibLib = bibLibrary(bib);
 
     const built = buildSlidesHtml(stripMistBanner(source), {
       drive,
