@@ -50,7 +50,7 @@ export function dropTrailingAnchor(text: string): string {
 }
 
 const FENCE = /^ {0,3}(```+|~~~+)/;
-const LIST = /^ {0,3}(?:[-*+][ \t]|\d{1,9}[.)][ \t])/;
+const LIST = /^ {0,3}(?:[-*+]|\d{1,9}[.)]|[A-Za-z][.)])[ \t]/;
 const HEADING = /^ {0,3}#{1,6}(\s|$)/;
 /** A line's own markdown, past any CriticMarkup that opens it. */
 const own = (line: string) => line.slice(markdownStart(line));

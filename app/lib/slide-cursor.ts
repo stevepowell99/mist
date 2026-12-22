@@ -170,7 +170,7 @@ export function incrementalFragmentCount(text: string): number {
       b.block = false; // a heading is a block of its own line
       b.blank = false;
       continue;
-    } else if (/^(?:[-*+]|\d+[.)])(?:\s|$)/.test(t) && !inItem && (b.list || indent < 4)) {
+    } else if (/^(?:[-*+]|\d+[.)]|[a-z][.)]|[A-Z]\)|[A-Z]\.(?=\s\s))(?:\s|$)/.test(t) && !inItem && (b.list || indent < 4)) {
       if (b.on) count++;
       if (!b.list) b.listIndent = indent;
       b.list = true;

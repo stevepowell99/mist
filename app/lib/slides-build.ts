@@ -4,6 +4,7 @@
  * the server-rendered print route, so both produce identical decks. No React or
  * browser globals, so it runs on the worker too.
  */
+import { markLists } from "./lists";
 import { driveAssetUrl, resolveAssetSrc, rewriteImages, type AssetCtx } from "~/lib/asset-urls";
 import { convertCitations, formatReferenceList, type BibLibrary } from "~/lib/citations";
 import { renderWikiLinks } from "~/lib/wikilinks";
@@ -611,7 +612,7 @@ export function applyGrammar(
   let t = convertBignums(masked.text);
   if (opts.wikilinks) t = renderWikiLinks(t);
   t = convertDivs(convertImages(convertSpans(convertCallouts(convertDashCallouts(convertHighlights(t))))));
-  t = convertIcons(t);
+  t = convertIcons(markLists(t));
   if (opts.afterConvert) t = opts.afterConvert(t);
   return restoreCode(t, masked.tokens);
 }

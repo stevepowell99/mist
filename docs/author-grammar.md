@@ -33,6 +33,7 @@ Background and the staged plan to converge the two are in
 | Construct | Syntax | gmist | Garden | Agree? |
 |---|---|---|---|---|
 | Callout | `> [!type] Title` + `> ` lines | becomes `::: {.callout .callout-type}` | `.callout.callout-type` (+ foldable `<details>`) | type set agreed (below); colour buckets differ slightly |
+| Numbered and lettered lists | `1.`, `1)`, `a.`, `a)`, `A)`, or `A.` with two spaces after it | yes: counts on from the first item whatever the later ones are typed as, and prints the delimiter as typed; letters need at least two items; a change of delimiter or case starts a new list (`app/lib/lists.ts`) | numbers only, printed with a full stop | converge if letters are wanted there |
 | Inline span | `[text]{.class}` | yes | yes | yes |
 | Fenced div | `::: {.class}` ... `:::` | full (any classes, nesting) | partial (heading/section classes) | converge in Phase 3 |
 | Image attrs | `![alt](src){.class width=…}` | yes (capped to the slide by default; `.scale-*` or `width=`/`height=` overrides) | yes | yes |

@@ -30,6 +30,7 @@ import type { SyntaxNode, SyntaxNodeRef, Tree } from "@lezer/common";
 import { MERMAID_START, runMermaid } from "./mermaid";
 import { criticSpans, markdownStart, type CriticSpan, type CriticView } from "./critic";
 import { noteKey, noteNumbers, scanNotes, type Notes } from "./footnotes";
+import { listItemMark } from "./lists";
 import { readingViewFacet } from "./reading";
 import {
   CALLOUT_ALIAS,
@@ -99,12 +100,14 @@ export interface HideRange {
   from: number;
   to: number;
   /** What replaces the range. Nothing by default; a list mark becomes a real
-   *  bullet, an image becomes the picture itself, a task's `- [x]` a checkbox,
+   *  bullet, a later number or letter in a list the one it has (`lists.ts`),
+   *  an image becomes the picture itself, a task's `- [x]` a checkbox,
    *  a comment a marker (its words are in the comments panel), an icon
    *  shortcode the icon, and a line entry styles a whole line (a quote, a
    *  callout). */
   show?:
     | { bullet: true }
+    | { number: string }
     | { image: { src: string; alt: string } }
     | { line: string }
     | { task: boolean }
@@ -136,6 +139,8 @@ interface Ctx {
   /** What shows as written (`shownSource`), or null: a hidden range or block
    *  overlapping it. */
   shown?: Shown | null;
+  /** The view the text is read in, which decides what a list counts. */
+  reading: CriticView;
   /** The document's footnotes (`scanNotes`), from the whole text, since a
    *  note's number depends on every reference before it. */
   footnotes: Notes;
@@ -152,6 +157,13 @@ export interface Shown {
 /** Whether [from, to) shows as written: it overlaps the shown stretch, or holds
  *  the shown caret strictly inside. */
 const isShown = (r: { from: number; to: number }, s: Shown | null | undefined) => !!s && r.from < s.to && r.to > s.from;
+
+/** Whether a reading view leaves out the text at `pos`: struck in Final, added
+ *  in Original. */
+function notShown(ctx: Ctx, pos: number): boolean {
+  const left = ctx.reading === "final" ? "deletion" : ctx.reading === "original" ? "addition" : null;
+  return !!left && ctx.critic.some((s) => s.type === left && s.from <= pos && pos < s.to);
+}
 
 /** Whitespace run after `pos`, so `## ` hides whole and the text does not indent. */
 function spacesAfter(ctx: Ctx, pos: number, limit: number): number {
@@ -293,9 +305,16 @@ function collect(tree: Tree, ctx: Ctx, from: number, to: number): HideRange[] {
           return;
         case "ListMark": {
           // A bullet list's `-`, `*` or `+` becomes a real bullet, taking the
-          // space after it, so the bullet and the text are one prefix. An
-          // ordered list keeps its numbers, which carry meaning.
-          if (parent.name !== "ListItem" || parent.node.parent?.name !== "BulletList") return;
+          // space after it, so the bullet and the text are one prefix. In a
+          // numbered or lettered list the first marker stays as typed, since
+          // it sets where the list starts, and each later one shows the
+          // number it has, whatever was typed.
+          if (parent.name !== "ListItem" && parent.name !== "LetterItem") return;
+          if (parent.node.parent?.name !== "BulletList" || parent.name === "LetterItem") {
+            const m = listItemMark(parent.node, ctx.read, (i) => notShown(ctx, i.from));
+            if (m && !m.first) add(n.from, spacesAfter(ctx, n.to, ctx.lineAt(n.from).to), { number: m.label }, true);
+            return;
+          }
           const line = ctx.lineAt(n.from);
           // Obsidian's task, `- [ ]` or `- [x]`: the mark and the box together
           // become the one checkbox `marked` renders in the Preview pane.
@@ -596,6 +615,7 @@ function textCtx(
     notes,
     bib,
     shown,
+    reading,
     footnotes: liveNotes(text, reading),
   };
 }
@@ -1014,6 +1034,25 @@ class HiddenMarkWidget extends WidgetType {
   }
 }
 
+/** The number or letter a list item has, in place of the one typed. */
+class NumberWidget extends WidgetType {
+  constructor(
+    readonly source: string,
+    readonly label: string,
+  ) {
+    super();
+  }
+  eq(other: NumberWidget) {
+    return other.source === this.source && other.label === this.label;
+  }
+  toDOM() {
+    const span = document.createElement("span");
+    span.className = "cm-lp-number";
+    span.textContent = `${this.label}\u00a0`;
+    return span;
+  }
+}
+
 /** A list's real bullet, standing in for its `- ` (`source`, as above). */
 class BulletWidget extends WidgetType {
   constructor(readonly source: string) {
@@ -1200,6 +1239,7 @@ function decorationFor(r: HideRange, source: string, resolveSrc: (src: string) =
   const s = r.show;
   if (!s) return Decoration.replace({ widget: new HiddenMarkWidget(source) });
   if ("bullet" in s) return Decoration.replace({ widget: new BulletWidget(source) });
+  if ("number" in s) return Decoration.replace({ widget: new NumberWidget(source, s.number) });
   if ("line" in s) return lineDeco(s.line);
   if ("task" in s) return s.task ? taskDone : taskOpen;
   if ("mark" in s) return markDeco(s.mark);
@@ -1250,6 +1290,7 @@ function stateCtx(state: EditorState): Ctx {
     bib: bibOf(state),
     shown: shownSource(state),
     footnotes: docFootnotes(state),
+    reading: state.facet(readingViewFacet),
   };
 }
 

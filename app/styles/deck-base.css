@@ -258,6 +258,17 @@
 }
 :is(.reveal,.preview) .card ul > li, :is(.reveal,.preview) .cards li ul > li { list-style-type: disc; }
 :is(.reveal,.preview) .card ol > li, :is(.reveal,.preview) .cards li ol > li { list-style-type: decimal; }
+/* A list's markers, from the empty span `markLists` (app/lib/lists.ts) puts in
+   its words: lettered, or with a bracket after the number. On the li itself, as
+   the card lists above are. */
+@counter-style ol-decimal-paren { system: extends decimal; suffix: ") "; }
+@counter-style ol-lower-paren { system: extends lower-alpha; suffix: ") "; }
+@counter-style ol-upper-paren { system: extends upper-alpha; suffix: ") "; }
+:is(.reveal,.preview) ol:has(> li > .ol-decimal-paren, > li > p > .ol-decimal-paren, > li > span > .ol-decimal-paren, > li > p > span > .ol-decimal-paren) > li { list-style-type: ol-decimal-paren; }
+:is(.reveal,.preview) ol:has(> li > .ol-lower, > li > p > .ol-lower, > li > span > .ol-lower, > li > p > span > .ol-lower) > li { list-style-type: lower-alpha; }
+:is(.reveal,.preview) ol:has(> li > .ol-lower-paren, > li > p > .ol-lower-paren, > li > span > .ol-lower-paren, > li > p > span > .ol-lower-paren) > li { list-style-type: ol-lower-paren; }
+:is(.reveal,.preview) ol:has(> li > .ol-upper, > li > p > .ol-upper, > li > span > .ol-upper, > li > p > span > .ol-upper) > li { list-style-type: upper-alpha; }
+:is(.reveal,.preview) ol:has(> li > .ol-upper-paren, > li > p > .ol-upper-paren, > li > span > .ol-upper-paren, > li > p > span > .ol-upper-paren) > li { list-style-type: ol-upper-paren; }
 :is(.reveal,.preview) .card p { margin: 0; }
 :is(.reveal,.preview) .card p + p { margin-top: 0.4em; }
 :is(.reveal,.preview) .cards .cards { grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); }

@@ -22,6 +22,7 @@ gmist began as a fork of [inanimate-tech/mist](https://github.com/inanimate-tech
 - Live multiplayer presence (cursors and who-is-on-which-slide); synchronous multi-user editing is not a goal, async review is.
 - A `/` slash menu inserts structures (columns, boxes, cards, callouts, big numbers, shapes, images, speaker notes); a `.` menu autocompletes the styling classes from the deck's own CSS.
 - Citations: type `@` to pick a reference from a `bibliography:` `.bib`, inserted as `[@key]` and rendered to inline APA with a reference list.
+- Lists number themselves from their first item, in the editor and on the page: `1) 1) 6)` shows 1) 2) 3), and `a. a. m.` shows a. b. c.
 - Footnotes in documents: `[^name]` with `[^name]: the note` on a line of its own, numbered in the editor and listed at the foot of the Preview and the PDF.
 
 ### Review

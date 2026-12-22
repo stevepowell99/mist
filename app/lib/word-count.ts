@@ -37,7 +37,7 @@ function plainText(md: string): string {
     .replace(/^ {0,3}([-*_] *){3,}$/gm, "")
     .replace(/^ {0,3}#{1,6}(?= |$)/gm, "")
     .replace(/^ *(> *)+/gm, "")
-    .replace(/^ *([-*+]|\d+[.)]) +(\[[ xX]\] +)?/gm, "")
+    .replace(/^ *([-*+]|\d+[.)]|[a-z][.)]|[A-Z]\)|[A-Z]\.(?= {2})) +(\[[ xX]\] +)?/gm, "")
     .replace(/\[\^[^\]\n]*\]:?/g, "")
     .replace(/\*+|`+|==/g, "")
     .replace(/\|/g, " ");

@@ -110,7 +110,7 @@ describe("live view hides the inline marks", () => {
   });
 
   it("shows a bullet list's dash, and the space after it, as one bullet prefix", () => {
-    const text = "- one\n- two\n\n1. first\n2. second\n";
+    const text = "- one\n- two\n";
     const marks = hideRanges(text);
     expect(marks.map((r) => text.slice(r.from, r.to))).toEqual(["- ", "- "]);
     expect(marks.every((r) => r.prefix && r.show && "bullet" in r.show)).toBe(true);
