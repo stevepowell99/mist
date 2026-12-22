@@ -14,4 +14,5 @@ Footnotes shipped on 22 December 2026 (commit 350c269).
   - the `gmist-live-test` skill: a throwaway `.md` in the gmist examples folder holding the cases of `tests/fixtures/footnotes.ts`, opened through `/open?file=`
   - in Split, a number at each reference and the notes listed at the foot
   - Share, then PDF: the notes at the foot of the last page, and a click on a number goes to its note
+- While the Drive-bound room is open, also look at bare web and email addresses in Live view (commit 33a3b09, seen in a local file and an unbound room only)
 - Delete this file once both have been seen.
