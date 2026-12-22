@@ -622,9 +622,12 @@ export function DocumentProvider({
   // slide comment is placed against the current text. Only once an editor has
   // existed, so the first load still takes its text from the editor.
   const hadView = useRef(false);
-  if (view) hadView.current = true;
   useEffect(() => {
-    if (view || !hadView.current) return;
+    if (view) {
+      hadView.current = true;
+      return;
+    }
+    if (!hadView.current) return;
     const ytext = yjs.doc.getText("body");
     const read = () => setMarkdown(ytext.toString());
     read();

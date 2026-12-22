@@ -302,7 +302,9 @@ export default function PlainEditor({
   // Any edit not marked remote counts as the user's here, so the inserted line
   // saves without the Drive editor's `markEdited`.
   const uploadRef = useRef<((file: File) => Promise<string | null>) | undefined>(undefined);
-  uploadRef.current = folderId ? (file: File) => uploadImageFile(fileId, file) : undefined;
+  useEffect(() => {
+    uploadRef.current = folderId ? (file: File) => uploadImageFile(fileId, file) : undefined;
+  }, [fileId, folderId]);
 
   // Citations. The route resolves the document's `bibliography:` paths if it has
   // them (including an absolute or ~ path, the only way to reach a library that
