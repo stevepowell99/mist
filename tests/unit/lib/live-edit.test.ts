@@ -5,6 +5,7 @@ import {
   backspaceAt,
   breakOutside,
   copyText,
+  deepenHeading,
   deleteForwardAt,
   hiddenAt,
   keepMarks,
@@ -92,13 +93,27 @@ describe("Backspace and Delete act on what a reader sees", () => {
     expect(fwd("A |&amp; b")).toBe("A | b");
   });
 
-  it("at the start of a heading, quote or list item removes its hidden prefix", () => {
-    expect(back("Para\n\n## |Heading\n")).toBe("Para\n\n|Heading\n");
+  it("takes one level off a heading at its start, and # adds one", () => {
+    expect(back("Para\n\n### |Titre\n")).toBe("Para\n\n## |Titre\n");
+    expect(back("> ## |Titre\n")).toBe("> # |Titre\n");
+    const deeper = (marked: string) => {
+      const { text, pos } = caret(marked);
+      return show(text, deepenHeading(model(text), pos));
+    };
+    expect(deeper("## |Titre\n")).toBe("### |Titre\n");
+    expect(deeper("> ## |Titre\n")).toBe("> ### |Titre\n");
+    expect(deeper("###### |Titre\n")).toBe("###### |Titre\n");
+    expect(deeper("## Ti|tre\n")).toBe("(nothing)");
+    expect(deeper("- |item\n")).toBe("(nothing)");
+  });
+
+  it("at the start of a level 1 heading, quote or list item removes its hidden prefix", () => {
+    expect(back("Para\n\n# |Heading\n")).toBe("Para\n\n|Heading\n");
     expect(back("> |Quoted\n")).toBe("|Quoted\n");
     expect(back("- one\n- |two\n")).toBe("- one\n|two\n");
     expect(back("- [ ] |task\n")).toBe("|task\n");
     // Only the prefix: a bold mark straight after it stays.
-    expect(back("## |**Bold** heading\n".replace("|**", "**|").replace("## **|", "## |**"))).toBe("|**Bold** heading\n");
+    expect(back("# |**Bold** heading\n")).toBe("|**Bold** heading\n");
   });
 
   it("in suggest mode, at a prefix, steps to the line above instead", () => {
@@ -127,7 +142,7 @@ describe("Backspace and Delete act on what a reader sees", () => {
 
   it("does nothing at the very start", () => {
     expect(back("|Text")).toBe("(nothing)");
-    expect(back("## |Text").replace("|", "")).toBe("Text");
+    expect(back("# |Text").replace("|", "")).toBe("Text");
   });
 });
 

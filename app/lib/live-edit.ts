@@ -16,8 +16,11 @@ import type { HideRange } from "./cm-live-preview";
  *
  *  - Backspace and Delete aim at the nearest visible character, stepping over
  *    hidden marks rather than deleting them one key press at a time.
- *  - At the start of a heading, quote or list item, Backspace removes the
- *    hidden prefix (`## `, `> `, `- `): the line becomes a plain paragraph.
+ *  - At the start of a heading, Backspace takes one hash and typing `#` adds
+ *    one, as if the hashes were in view; the last hash gone, the line is a
+ *    plain paragraph.
+ *  - At the start of a quote or list item, Backspace removes the hidden prefix
+ *    (`> `, `- `): the line becomes a plain paragraph.
  *  - Deleting a selection that starts or ends inside a span keeps the span's
  *    marks, and deleting all of a span's text deletes its marks too, so a bold
  *    word deleted letter by letter never leaves an empty `****` behind.
@@ -84,6 +87,22 @@ export function joinSafe(m: LiveModel, n: number): boolean {
   return true;
 }
 
+/** The hashes in a line's hidden prefix, which may follow a quote's `> `. */
+function hashesOf(m: LiveModel, prefix: HideRange): { from: number; to: number } | null {
+  const found = /(#{1,6})[ \t]*$/.exec(m.text.slice(prefix.from, prefix.to));
+  return found && { from: prefix.from + found.index, to: prefix.from + found.index + found[1].length };
+}
+
+/** `#` typed with the caret at a heading's visible start: one level deeper, or
+ *  no change at level 6. Null anywhere else, where the `#` is ordinary text. */
+export function deepenHeading(m: LiveModel, pos: number): LiveEdit | null {
+  const prefix = m.hides.find((r) => r.prefix && r.to === pos && r.from < pos);
+  const hashes = prefix && hashesOf(m, prefix);
+  if (!hashes) return null;
+  if (hashes.to - hashes.from >= 6) return { changes: [], cursor: pos };
+  return { changes: [{ from: hashes.from, to: hashes.from, insert: "#" }], cursor: pos + 1 };
+}
+
 /** Backspace with the caret at `pos`. Null: nothing to delete, or a join that
  *  would break a drawn block; the key is spent either way. */
 export function backspaceAt(m: LiveModel, pos: number, suggest: boolean): LiveEdit | null {
@@ -96,6 +115,10 @@ export function backspaceAt(m: LiveModel, pos: number, suggest: boolean): LiveEd
       if (suggest) {
         const line = lineAt(m.text, prefix.from);
         return line.from > 0 ? { changes: [], cursor: line.from - 1 } : null;
+      }
+      const hashes = hashesOf(m, prefix);
+      if (hashes && hashes.to - hashes.from > 1) {
+        return { changes: [{ from: hashes.from, to: hashes.from + 1 }], cursor: p - 1 };
       }
       return { changes: [{ from: prefix.from, to: p }], cursor: prefix.from };
     }

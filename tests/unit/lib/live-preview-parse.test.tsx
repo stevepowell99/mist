@@ -386,10 +386,24 @@ describe("live view over a document: blocks stay drawn and open Split", () => {
     }
   });
 
-  it("Backspace at the start of a heading makes it a paragraph", () => {
+  it("draws a hidden mark whole after a change to part of it", () => {
+    const view = mount("Para\n\n## Heading\n", 0);
+    try {
+      view.dispatch({ changes: { from: 6, to: 8, insert: "###" } });
+      const line = view.dom.querySelectorAll(".cm-line")[2];
+      expect(line.textContent).toBe("Heading");
+      expect([...line.querySelectorAll("span")].filter((e) => !e.textContent)).toHaveLength(1);
+    } finally {
+      view.destroy();
+    }
+  });
+
+  it("Backspace at the start of a heading takes a level off, then makes it a paragraph", () => {
     const text = "Para\n\n## Heading\n";
     const view = mount(text, text.indexOf("Heading"));
     try {
+      press(view, "Backspace");
+      expect(view.state.doc.toString()).toBe("Para\n\n# Heading\n");
       press(view, "Backspace");
       expect(view.state.doc.toString()).toBe("Para\n\nHeading\n");
     } finally {

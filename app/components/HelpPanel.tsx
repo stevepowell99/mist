@@ -54,6 +54,7 @@ const EDITOR: HelpRow[] = [
   { keys: [MOD, "B"], label: "Bold (wrap **)" },
   { keys: [MOD, "I"], label: "Italic (wrap *)" },
   { keys: ["click"], label: "In a heading: choose its level, or make it ordinary text (select words in a paragraph to make its line a heading)" },
+  { keys: ["#", "or", "Backspace"], label: "At the start of a heading in Live view: one level deeper, or one level up" },
   { keys: ["select", "* _ ` = \" ( ["], label: "Wrap the selection in the pair" },
   { keys: [MOD, "click"], label: "Add another cursor" },
   { keys: [MOD, "D"], label: "Select the next occurrence" },

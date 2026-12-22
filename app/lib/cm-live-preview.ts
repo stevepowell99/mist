@@ -55,6 +55,7 @@ import {
   backspaceAt,
   breakOutside,
   copyText,
+  deepenHeading,
   deleteForwardAt,
   drawnAddressAt,
   linkDestination,
@@ -990,12 +991,36 @@ function widgetPos(view: EditorView, dom: HTMLElement, fallback: number): number
   }
 }
 
-const hidden = Decoration.replace({});
-
-/** A list's real bullet, standing in for its `- `. */
-class BulletWidget extends WidgetType {
-  eq() {
+/**
+ * A hidden mark, drawn as nothing. It carries the text it hides, so a change to
+ * part of a mark (`##` to `###`, its space kept) redraws the whole mark. With
+ * every hidden mark equal, CodeMirror kept the unchanged part as a second
+ * widget, and the next key typed on the line garbled it: the browser put the
+ * text somewhere CodeMirror did not expect.
+ */
+class HiddenMarkWidget extends WidgetType {
+  constructor(readonly source: string) {
+    super();
+  }
+  eq(other: HiddenMarkWidget) {
+    return other.source === this.source;
+  }
+  toDOM() {
+    return document.createElement("span");
+  }
+  /** As CodeMirror's own empty widget has it: measured as absent. */
+  get isHidden() {
     return true;
+  }
+}
+
+/** A list's real bullet, standing in for its `- ` (`source`, as above). */
+class BulletWidget extends WidgetType {
+  constructor(readonly source: string) {
+    super();
+  }
+  eq(other: BulletWidget) {
+    return other.source === this.source;
   }
   toDOM() {
     const span = document.createElement("span");
@@ -1004,7 +1029,6 @@ class BulletWidget extends WidgetType {
     return span;
   }
 }
-const bullet = Decoration.replace({ widget: new BulletWidget() });
 
 /** The picture itself, in place of `![alt](src)`. The src is resolved by the
  *  caller (the document's own asset proxy), because this module knows nothing
@@ -1172,10 +1196,10 @@ function markDeco(cls: string): Decoration {
   return d;
 }
 
-function decorationFor(r: HideRange, resolveSrc: (src: string) => string): Decoration {
+function decorationFor(r: HideRange, source: string, resolveSrc: (src: string) => string): Decoration {
   const s = r.show;
-  if (!s) return hidden;
-  if ("bullet" in s) return bullet;
+  if (!s) return Decoration.replace({ widget: new HiddenMarkWidget(source) });
+  if ("bullet" in s) return Decoration.replace({ widget: new BulletWidget(source) });
   if ("line" in s) return lineDeco(s.line);
   if ("task" in s) return s.task ? taskDone : taskOpen;
   if ("mark" in s) return markDeco(s.mark);
@@ -1407,7 +1431,7 @@ function build(view: EditorView, resolveSrc: (src: string) => string): Built {
       // without a word, and every mark in the document comes back with it. A
       // range the builders refuse is skipped, never thrown.
       try {
-        const deco = decorationFor(r, resolveSrc);
+        const deco = decorationFor(r, state.doc.sliceString(r.from, r.to), resolveSrc);
         // A line holding nothing but a picture drops the text leading, which
         // would otherwise leave a line's worth of blank space above and below it.
         if (r.show && "image" in r.show) {
@@ -2020,6 +2044,15 @@ const liveFilter = Prec.low(
       // and is edited as plain text: these rules are for marks that are hidden.
       if (withinEditHere(state, from, to)) return tr;
       const m = modelAround(state, from, to);
+      // Suggest mode cannot suggest a level, so there the `#` is ordinary text.
+      if (ue === "input.type" && insert === "#" && from === to && !suggesting(state)) {
+        const deeper = deepenHeading(m, from);
+        if (deeper) {
+          return deeper.changes.length
+            ? { changes: deeper.changes, selection: { anchor: deeper.cursor }, scrollIntoView: true, userEvent: ue }
+            : [];
+        }
+      }
       // A line break never lands inside a span's hidden marks (`breakOutside`).
       const at = from === to && insert.includes("\n") ? breakOutside(m, syntaxTree(state), from) : from;
       const safe = safeInsert(m, at, at === from ? to : at, insert);
