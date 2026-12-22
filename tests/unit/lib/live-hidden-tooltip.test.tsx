@@ -3,7 +3,9 @@ import { describe, it, expect } from "vitest";
 import { EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
+import { forceParsing } from "@codemirror/language";
 import { livePreview } from "~/lib/cm-live-preview";
+import { editorMarkdown } from "~/lib/cm-markdown";
 import { bibField, setBib } from "~/lib/cm-citations";
 import { parseBib } from "~/lib/citations";
 
@@ -32,6 +34,34 @@ describe("a citation in Live view", () => {
       const tip = view.dom.querySelector(".cm-lp-linktip");
       expect(tip?.textContent).toContain("@powell2020causal");
       expect(tip?.querySelector("button")?.textContent).toBe("Edit citation");
+    } finally {
+      view.destroy();
+    }
+  });
+});
+
+describe("an address in Live view", () => {
+  it("draws a bare address, and a link whose words are one, as links, and offers the bare one to follow", async () => {
+    const doc = "See www.example.org and [https://example.org/s](https://example.org/s) now.";
+    const view = new EditorView({
+      state: EditorState.create({ doc, extensions: [editorMarkdown(), livePreview()] }),
+      parent: document.body,
+    });
+    try {
+      forceParsing(view, doc.length, 5000);
+      expect(view.dom.querySelector(".cm-line")?.textContent).toBe("See www.example.org and https://example.org/s now.");
+      expect([...view.dom.querySelectorAll(".cm-lp-link")].map((e) => e.textContent)).toEqual([
+        "www.example.org",
+        "https://example.org/s",
+      ]);
+      view.dispatch({ selection: { anchor: doc.indexOf("example.org and") } });
+      await new Promise((r) => requestAnimationFrame(() => r(null)));
+      const tip = view.dom.querySelector(".cm-lp-linktip");
+      expect(tip?.textContent).toBe("www.example.orgEdit link");
+      expect(tip?.querySelector("a")?.getAttribute("href")).toBe("http://www.example.org");
+      tip!.querySelector("button")!.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+      const sel = view.state.selection.main;
+      expect(view.state.sliceDoc(sel.from, sel.to)).toBe("www.example.org");
     } finally {
       view.destroy();
     }

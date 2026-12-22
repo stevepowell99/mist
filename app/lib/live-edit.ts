@@ -183,41 +183,75 @@ export function safeInsert(
 }
 
 /**
- * An autolink, `<https://example.org/page/>` or `<name@example.org>`, at a
- * node of the tree: the construct, its angle brackets included, or null. In
- * running text the parser gives an `Autolink` node. A line that is only
- * `[label]: <address>` it reads as a link reference definition, whose `URL`
- * node holds the brackets; that counts when the parser reads the bracketed
- * text on its own as an autolink, as the rendered page then does.
+ * A link's destination, `(https://…)`: its `URL` after the closing bracket, or
+ * null for a link without one (a span, a bare label, a reference link). The
+ * parser also gives a bare address in the link's words a `URL` node, so the
+ * first `URL` child is not always the destination.
  */
-export function autolinkAt(node: SyntaxNode, read: (from: number, to: number) => string): { from: number; to: number } | null {
-  if (node.name === "Autolink") return { from: node.from, to: node.to };
-  if (node.name !== "URL" || node.parent?.name !== "LinkReference") return null;
-  const src = read(node.from, node.to);
-  if (src[0] !== "<") return null;
-  const inner = editorParser.parse(src).topNode.firstChild?.firstChild;
-  return inner?.name === "Autolink" && inner.from === 0 && inner.to === src.length ? { from: node.from, to: node.to } : null;
+export function linkDestination(link: SyntaxNode): SyntaxNode | null {
+  const close = link.getChildren("LinkMark")[1];
+  return close ? (link.getChildren("URL").find((u) => u.from >= close.to) ?? null) : null;
+}
+
+/** A web or email address the rendered page links by itself (`addressAt`). */
+export interface Address {
+  from: number;
+  to: number;
+  /** An autolink, `<https://example.org/page/>`: the range includes its angle
+   *  brackets, which Live view hides. Otherwise a bare address, which GFM
+   *  links as written: `https://example.org/page/`, `www.example.org`,
+   *  `name@example.org`. */
+  bracketed: boolean;
 }
 
 /**
- * An autolink Live view draws as a link (`autolinkAt`): any in running text,
+ * The address at a node of the tree, or null. In running text the parser gives
+ * an autolink an `Autolink` node and a bare address a `URL` node, which it also
+ * gives a bare address in a link's words or an image's description, where the
+ * page links the whole link or draws the picture instead. A line that is only
+ * `[label]: address` it reads as a link reference definition, whose `URL` node
+ * holds the address as written; that counts where the parser reads the text on
+ * its own as an address, which also leaves out a full stop after a bare one, as
+ * the page does.
+ */
+export function addressAt(node: SyntaxNode, read: (from: number, to: number) => string): Address | null {
+  if (node.name === "Autolink") return { from: node.from, to: node.to, bracketed: true };
+  if (node.name !== "URL" || !node.parent || node.parent.name === "Autolink") return null;
+  if (node.parent.name === "LinkReference") {
+    const src = read(node.from, node.to);
+    const inner = editorParser.parse(src).topNode.firstChild?.firstChild;
+    if (!inner || inner.from !== 0) return null;
+    if (inner.name === "Autolink" && inner.to === src.length) return { from: node.from, to: node.to, bracketed: true };
+    return inner.name === "URL" ? { from: node.from, to: node.from + inner.to, bracketed: false } : null;
+  }
+  // Within a link to somewhere, its destination or its words; a span's or a
+  // bare label's words are not a link, so an address in them is one.
+  for (let p: SyntaxNode | null = node.parent; p; p = p.parent) {
+    if (p.name === "Image" || (p.name === "Link" && (linkDestination(p) || p.getChild("LinkLabel")))) return null;
+  }
+  return { from: node.from, to: node.to, bracketed: false };
+}
+
+/**
+ * An address Live view draws as a link (`addressAt`): any in running text,
  * and in a link reference definition only a footnote's, whose note is only the
  * address (`notes`, the document's `scanNotes`). Any other reference
  * definition shows as typed, since the rendered page prints nothing for it.
  */
-export function drawnAutolinkAt(
+export function drawnAddressAt(
   node: SyntaxNode,
   read: (from: number, to: number) => string,
   notes: Notes | null | undefined,
-): { from: number; to: number } | null {
-  const a = autolinkAt(node, read);
-  if (!a || node.name === "Autolink") return a;
+): Address | null {
+  const a = addressAt(node, read);
+  if (!a || node.parent?.name !== "LinkReference") return a;
   return notes?.defs.some((d) => a.from >= d.label.to && a.to <= d.to) ? a : null;
 }
 
-/** Where an autolink's address goes, as the rendered page links it: an email
- *  address, the one autolink without a scheme, to `mailto:`. */
-export function autolinkHref(address: string): string {
+/** Where an address goes, as the rendered page links it: a bare `www.` one to
+ *  `http://`, and an email address, the one without a scheme, to `mailto:`. */
+export function addressHref(address: string): string {
+  if (/^www\./i.test(address)) return `http://${address}`;
   return /^[a-z][a-z0-9+.-]*:/i.test(address) ? address : `mailto:${address}`;
 }
 
@@ -251,9 +285,10 @@ function markWrap(node: SyntaxNode, text: string): Wrap | null {
     if (marks.length < 2 || marks[0].from !== node.from) return null;
     return { from: node.from, to: node.to, open: { from: marks[0].from, to: marks[0].to }, close: { from: marks[1].from, to: node.to }, inner: [], dropWhenCut: false };
   }
-  const a = autolinkAt(node, (x, y) => text.slice(x, y));
-  if (a) return { ...a, open: { from: a.from, to: a.from + 1 }, close: { from: a.to - 1, to: a.to }, inner: [], dropWhenCut: true };
-  return null;
+  // A bare address has no marks, so it is not a span.
+  const a = addressAt(node, (x, y) => text.slice(x, y));
+  if (!a?.bracketed) return null;
+  return { from: a.from, to: a.to, open: { from: a.from, to: a.from + 1 }, close: { from: a.to - 1, to: a.to }, inner: [], dropWhenCut: true };
 }
 
 /** Every span that overlaps [from, to], innermost first. */
@@ -410,7 +445,7 @@ export interface Hidden {
   /** The construct, shown as written for editing (`showHere`). */
   from: number;
   to: number;
-  /** A markdown link or an autolink, a wikilink, a citation (shown as its
+  /** A markdown link or an address, a wikilink, a citation (shown as its
    *  reference), a Pandoc style: a span's `[words]{.teal}` or an attribute
    *  block on its own, or a footnote: a reference shown as its number, or its
    *  note's label. */
@@ -420,8 +455,8 @@ export interface Hidden {
    *  footnote's name. */
   address: string;
   addressFrom: number;
-  /** Where a link goes, to follow from the tooltip: a link's URL, an email
-   *  autolink's `mailto:` (`autolinkHref`), a wikilink's published page
+  /** Where a link goes, to follow from the tooltip: a link's URL, an
+   *  address's as the page links it (`addressHref`), a wikilink's published page
    *  (`wikiLinkHref`). */
   href?: string;
   /** What the tooltip shows where that is not the address: at a footnote's
@@ -432,7 +467,8 @@ export interface Hidden {
 /**
  * The hidden construct the caret is in or against, or null. Live view never
  * shows these as written, so the tooltip over this is the one way to read and
- * edit them in place. The markdown parser reads a wikilink, a citation's
+ * edit them in place. A bare address shows as written, but is followed from
+ * the same tooltip, like every other link. The markdown parser reads a wikilink, a citation's
  * brackets and a span as link labels without a URL, so each is found first.
  * Citations count only with the document's library, since without one they
  * show as written. Footnotes count only where they are numbered (`notes`, the
@@ -484,14 +520,16 @@ export function hiddenAt(
     return at(c.from, c.to, "cite", c.from + (bracketed ? 1 : 0), c.to - (bracketed ? 1 : 0));
   }
   for (let n: SyntaxNode | null = tree.resolveInner(pos, -1); n; n = n.parent) {
-    // An autolink's address is its words, between brackets Live view hides.
-    const auto = drawnAutolinkAt(n, (a, b) => text.slice(a, b), notes);
-    if (auto) {
-      const h = at(auto.from, auto.to, "link", auto.from + 1, auto.to - 1);
-      return { ...h, href: autolinkHref(h.address) };
+    // An address is its own words: an autolink's between brackets Live view
+    // hides, a bare one as written.
+    const addr = drawnAddressAt(n, (a, b) => text.slice(a, b), notes);
+    if (addr) {
+      const edge = addr.bracketed ? 1 : 0;
+      const h = at(addr.from, addr.to, "link", addr.from + edge, addr.to - edge);
+      return { ...h, href: addressHref(h.address) };
     }
     if (n.name !== "Link") continue;
-    const url = n.getChild("URL");
+    const url = linkDestination(n);
     if (url) {
       const angled = text[url.from] === "<";
       const h = at(n.from, n.to, "link", url.from + (angled ? 1 : 0), url.to - (angled && text[url.to - 1] === ">" ? 1 : 0));

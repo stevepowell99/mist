@@ -12,9 +12,16 @@ A document is the text of one markdown file: its frontmatter, its body, every su
 
 - LaTeX, definition lists and Obsidian's `%%comments%%`, `#tags` and block ids show as typed.
 
-### Autolinks
+### Web and email addresses
 
-An address written between angle brackets, `<https://example.org/page/>`, is an autolink; so is an email address, `<name@example.org>`. Preview, Split and the PDF show it as a link to that address (an email address as a `mailto:` link). Live view shows the address without its brackets, in the link colour; with the caret in or just after it, the tooltip offers the address to follow and Edit link, which shows the brackets again with the address selected. A footnote whose note is only an address, `[^github]: <https://example.org/plugins>`, shows in Live view as the note's number followed by the address as a link. An address written without brackets, `https://example.org/`, is a link in Preview and the PDF but shows as typed in Live view.
+An address is a link to itself, written in either of two ways:
+
+- between angle brackets, `<https://example.org/page/>` or `<name@example.org>` (an autolink)
+- bare, as GitHub's markdown allows: `https://example.org/page/`, `www.example.org` or `name@example.org`. A full stop, comma or closing bracket after the address is not part of it.
+
+Preview, Split and the PDF show either as a link to that address, a `www.` address as an `http://` link and an email address as a `mailto:` link. Live view shows the address in the link colour, without any brackets; with the caret in or just after it, the tooltip offers the address to follow and Edit link, which selects the address (and shows an autolink's brackets again). A footnote whose note is only an address, `[^github]: https://example.org/plugins`, shows in Live view as the note's number followed by the address as a link. A link whose words are an address, `[https://example.org/](https://example.org/)`, shows its words, as any link does.
+
+Live view links what the editor's parser reads as an address, which covers `http://`, `https://`, `www.` and email addresses. Preview and the PDF also link a bare `ftp://` address and one without a dot in its host (`https://localhost:3000/`); Live view shows those as typed.
 
 ### Footnotes
 

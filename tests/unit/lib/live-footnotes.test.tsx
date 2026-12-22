@@ -117,6 +117,21 @@ describe("a footnote in Live view", () => {
     ]);
   });
 
+  it("draws a note that is only a bare address as a link, leaving out a full stop after it as the page does", () => {
+    const text = "On GitHub.[^github]\n\n[^github]: https://example.org/plugins.\n";
+    const marks = hideRanges(text).filter((r) => r.show && "mark" in r.show);
+    // The full stop is the note's own text, out of the muted colour the parser's URL would give it.
+    expect(marks.map((r) => [text.slice(r.from, r.to), (r.show as { mark: string }).mark])).toEqual([
+      ["https://example.org/plugins", "cm-lp-link"],
+      [".", "cm-lp-plain"],
+    ]);
+    const page = document.createElement("div");
+    page.innerHTML = renderDocumentHtml(text, { origin: "https://x.test", drive: null, driveToken: null } as never);
+    expect(page.querySelector(".footnotes a[href^='https']")?.textContent).toBe("https://example.org/plugins");
+    // A note of one word is not an address.
+    expect(hideRanges("Text.[^a]\n\n[^a]: word\n").filter((r) => r.show && "mark" in r.show)).toEqual([]);
+  });
+
   it("draws the address of a note the text never refers to as a link too, as the rendered page does", () => {
     const text = "[^unused]: <https://example.org/u>\n";
     expect(hideRanges(text).map((r) => text.slice(r.from, r.to))).toEqual(["<", "https://example.org/u", ">"]);
@@ -163,6 +178,20 @@ describe("what the caret's tooltip offers at a footnote (hiddenAt)", () => {
     // Not where the document has no such note: an ordinary reference definition shows as typed.
     const ref = "[ref]: <https://example.org/r>\n";
     expect(hiddenAt(ref, editorParser.parse(ref), ref.indexOf("example"), null, scanNotes(ref))).toBeNull();
+    const bareRef = "[ref]: https://example.org/r\n";
+    expect(hiddenAt(bareRef, editorParser.parse(bareRef), bareRef.indexOf("example"), null, scanNotes(bareRef))).toBeNull();
+  });
+
+  it("offers the address of a note that is only a bare one, with the address as written", () => {
+    const bare = "On www.example.org.[^w]\n\n[^w]: www.example.org\n";
+    const h = hiddenAt(bare, editorParser.parse(bare), bare.lastIndexOf("example"), null, scanNotes(bare))!;
+    expect([h.kind, h.address, h.href, bare.slice(h.from, h.to)]).toEqual([
+      "link",
+      "www.example.org",
+      "http://www.example.org",
+      "www.example.org",
+    ]);
+    expect(h.addressFrom).toBe(bare.lastIndexOf("www."));
   });
 
   it("offers nothing at a footnote that shows as typed", () => {

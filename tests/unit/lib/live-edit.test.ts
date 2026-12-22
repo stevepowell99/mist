@@ -301,6 +301,25 @@ describe("what is hidden under the caret (hiddenAt)", () => {
     expect(under("A `<https://exa‸mple.org/>` here.")).toBeNull();
   });
 
+  it("finds a bare address, with where the rendered page sends it", () => {
+    expect(under("See https://exa‸mple.org/x, now.")).toEqual({
+      kind: "link",
+      address: "https://example.org/x",
+      shown: "https://example.org/x",
+      href: "https://example.org/x",
+    });
+    expect(under("Go to www.exa‸mple.org now.")?.href).toBe("http://www.example.org");
+    expect(under("Write to name@exa‸mple.org.")?.href).toBe("mailto:name@example.org");
+    // In a link's words, the link's own destination.
+    expect(under("See [https://exa‸mple.org/s](https://example.org/t) now.")).toEqual({
+      kind: "link",
+      address: "https://example.org/t",
+      shown: "[https://example.org/s](https://example.org/t)",
+      href: "https://example.org/t",
+    });
+    expect(under("A `https://exa‸mple.org/` here.")).toBeNull();
+  });
+
   it("finds a wikilink and its target, with or without an alias, and a ((id)) its Garden page", () => {
     const target = "882 Granularity, chunking ((granularity))";
     expect(under(`In [[${target}|an ex‸ample from our paper]], and more.`)).toEqual({

@@ -59,6 +59,35 @@ describe("live view hides the inline marks", () => {
     ]);
   });
 
+  it("shows a bare address as a link's words, as GFM links it", () => {
+    const text = "See https://example.org/page/, www.example.org or name@example.org.\n";
+    expect(hidden(text)).toEqual([]);
+    const links = hideRanges(text).filter((r) => r.show && "mark" in r.show);
+    expect(links.map((r) => [text.slice(r.from, r.to), (r.show as { mark: string }).mark])).toEqual([
+      ["https://example.org/page/", "cm-lp-link"],
+      ["www.example.org", "cm-lp-link"],
+      ["name@example.org", "cm-lp-link"],
+    ]);
+    expect(hidden("A `https://example.org/` here.\n")).toEqual(["`", "`"]);
+    expect(hideRanges("[ref]: https://example.org/r\n")).toEqual([]);
+  });
+
+  it("keeps an address that is a link's words, and hides only the link's destination", () => {
+    // The parser reads an address in a link's words as a URL too.
+    const text = "A [https://example.org/s](https://example.org/s) and [see https://example.org/in](https://example.org/out).\n";
+    expect(hidden(text)).toEqual(["[", "](https://example.org/s)", "[", "](https://example.org/out)"]);
+    const links = hideRanges(text).filter((r) => r.show && "mark" in r.show);
+    expect(links.map((r) => text.slice(r.from, r.to))).toEqual(["https://example.org/s", "see https://example.org/in"]);
+    // A span's words are text, so an address in them is a link of its own.
+    const span = "A [https://example.org/x]{.teal} here.\n";
+    expect(hidden(span)).toEqual(["[", "]{.teal}"]);
+    // An image's description is not shown at all: the picture is.
+    const image = "![https://example.org/alt](pic.png)\n";
+    expect(hideRanges(image).map((r) => [image.slice(r.from, r.to), r.show && "image" in r.show])).toEqual([
+      ["![https://example.org/alt](pic.png)", true],
+    ]);
+  });
+
   it("leaves an autolink in code as typed, and an address that is not one", () => {
     expect(hidden("A `<https://example.org/>` here.\n")).toEqual(["`", "`"]);
     expect(hideRanges("```\n<https://example.org/>\n```\n").filter((r) => r.show && "mark" in r.show)).toEqual([]);
