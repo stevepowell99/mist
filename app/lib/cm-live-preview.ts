@@ -33,6 +33,7 @@ import { noteKey, noteNumbers, scanNotes, type Notes } from "./footnotes";
 import { listItemMark } from "./lists";
 import { readingViewFacet } from "./reading";
 import {
+  HIGHLIGHT_RE,
   CALLOUT_ALIAS,
   divFence,
   extractFooter,
@@ -70,7 +71,7 @@ import {
 } from "./live-edit";
 import { closeTagEnd } from "./html-tags";
 import { wikiLinkSpans } from "./wikilinks";
-import { wrap } from "./cm-shortcuts";
+import { formatSpanAt, toggleFormat, type Format } from "./cm-format";
 import CATALOGUE from "~/styles/classes.json";
 
 /**
@@ -493,7 +494,7 @@ function collect(tree: Tree, ctx: Ctx, from: number, to: number): HideRange[] {
 
   // Obsidian's highlight, `==like this==`, which the markdown parser does not
   // know. CriticMarkup's own highlight is `{==...==}`, which the pattern skips.
-  for (const m of slice.matchAll(/(?<!\{)==(?!\s)([^\n=]+?)(?<!\s)==(?!\})/g)) {
+  for (const m of slice.matchAll(HIGHLIGHT_RE)) {
     const start = from + (m.index ?? 0);
     if (inCode(start)) continue;
     const end = start + m[0].length;
@@ -2007,31 +2008,28 @@ function liveDelete(forward: boolean) {
 }
 
 /** Bold and italic with nothing selected act on the word under the caret, as
- *  Google Docs does: already bold, the word's marks go; otherwise the word is
+ *  Google Docs does: already bold, the phrase's marks go; otherwise the word is
  *  wrapped. The source View's empty `****` would show here until typed into.
- *  A selection falls through to the ordinary wrap. */
-function wrapWord(mark: string) {
+ *  A selection falls through to the keymap both Views share (`wrapKeymap`). */
+function formatWord(format: Format) {
   return (view: EditorView): boolean => {
     const sel = view.state.selection;
     if (sel.ranges.length !== 1 || !sel.main.empty || view.state.readOnly) return false;
-    const kind = mark === "**" ? "StrongEmphasis" : "Emphasis";
-    for (let n: SyntaxNode | null = syntaxTree(view.state).resolveInner(sel.main.head, -1); n; n = n.parent) {
-      if (n.name === kind && n.firstChild && n.lastChild && n.firstChild.from !== n.lastChild.from) {
-        view.dispatch({
-          changes: [
-            { from: n.firstChild.from, to: n.firstChild.to },
-            { from: n.lastChild.from, to: n.lastChild.to },
-          ],
-          userEvent: "input.wrap",
-        });
-        return true;
-      }
-      if (/^(Paragraph|ATXHeading\d|ListItem|Blockquote)$/.test(n.name)) break;
+    const span = formatSpanAt(view.state, sel.main.head, format);
+    if (span) {
+      view.dispatch({
+        changes: [
+          { from: span.from, to: span.inner.from },
+          { from: span.inner.to, to: span.to },
+        ],
+        userEvent: "input.wrap",
+      });
+      return true;
     }
     const word = view.state.wordAt(sel.main.head);
     if (!word) return false;
     view.dispatch({ selection: { anchor: word.from, head: word.to }, annotations: placed.of(true) });
-    return wrap(mark, mark)(view);
+    return toggleFormat(view, format);
   };
 }
 
@@ -2272,8 +2270,8 @@ export const livePreview = (
         { key: "Delete", run: liveDelete(true) },
         { key: "ArrowLeft", run: stepChar(false, plugin) },
         { key: "ArrowRight", run: stepChar(true, plugin) },
-        { key: "Mod-b", run: wrapWord("**") },
-        { key: "Mod-i", run: wrapWord("*") },
+        { key: "Mod-b", run: formatWord("bold") },
+        { key: "Mod-i", run: formatWord("italic") },
       ]),
     ),
     liveFilter,

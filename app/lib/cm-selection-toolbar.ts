@@ -4,7 +4,7 @@ import { resolveChange, textThreads, threadAt, type TextThread } from "./cm-comm
 import { criticSpans, type CriticSpan } from "./critic";
 import { resolveAtCursor } from "./cm-suggestion-actions";
 import { headingLineAt, setHeadingLevel, type HeadingLine } from "./cm-heading";
-import { wrap } from "./cm-shortcuts";
+import { formatsAt, toggleFormat, type Format } from "./cm-format";
 import { trustedClick } from "./trusted-click";
 
 /**
@@ -208,22 +208,26 @@ function buildToolbar(view: EditorView, canEdit: boolean): { dom: HTMLElement } 
   // edit, so it is offered only to edit-role users; a suggest-only link keeps
   // the suggestion actions below.
   if (canEdit) {
-    const format = (label: string, title: string, open: string, close: string, style?: string) => {
-      add(label, title, () => {
-        wrap(open, close)(view);
+    // Each is pressed while the selected words have it, and then takes it off.
+    const on = formatsAt(view.state, from, to);
+    const format = (label: string, title: string, kind: Format, style?: string) => {
+      add(label, on.has(kind) ? `${title}: click to remove` : title, () => {
+        toggleFormat(view, kind);
         view.focus();
       });
-      if (style) (dom.lastChild as HTMLElement).style.cssText += style;
+      const b = dom.lastChild as HTMLElement;
+      b.setAttribute("aria-pressed", String(on.has(kind)));
+      if (style) b.style.cssText += style;
     };
-    format("B", "Bold (Ctrl/Cmd+B)", "**", "**", "font-weight:700");
-    format("I", "Italic (Ctrl/Cmd+I)", "*", "*", "font-style:italic");
-    format("Code", "Inline code", "`", "`");
+    format("B", "Bold (Ctrl/Cmd+B)", "bold", "font-weight:700");
+    format("I", "Italic (Ctrl/Cmd+I)", "italic", "font-style:italic");
+    format("Code", "Inline code", "code");
     // Obsidian's highlight. Not CriticMarkup's `{==...==}`, which marks a span
     // for a comment; this is ordinary emphasis and stays in the document. Both
     // the editor and the preview already understood it, so only the way to
     // write one was missing.
     // A yellow underline marks it: the chip's own background is fixed (app.css).
-    format("Highlight", "Highlight (Obsidian's ==like this==)", "==", "==", "box-shadow:inset 0 -3px 0 #f7ed73");
+    format("Highlight", "Highlight (Obsidian's ==like this==)", "highlight", "box-shadow:inset 0 -3px 0 #f7ed73");
     add("Link", "Make the selection a link: type or paste its address", () => {
       const { from, to } = view.state.selection.main;
       askLinkAddress(view, dom, from, to);

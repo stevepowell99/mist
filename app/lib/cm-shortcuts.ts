@@ -1,12 +1,14 @@
 import { EditorState, EditorSelection, Prec, Transaction, type ChangeSpec } from "@codemirror/state";
 import { keymap, type Command } from "@codemirror/view";
+import { toggleFormat } from "./cm-format";
 
 /**
  * Editor conveniences for the CodeMirror 6 / Y.Text core, ported from the
  * TipTap `markdown-shortcuts.ts`. mist stores plain markdown, so "bold" wraps
  * the selection in literal `**`, not a WYSIWYG mark.
  *
- * - Mod-B / Mod-I wrap each selection (or drop empty markers) in `**` / `*`.
+ * - Mod-B / Mod-I switch bold and italic for the selection (`cm-format.ts`), or
+ *   drop empty markers at a bare cursor.
  * - Typing a wrapping char over a non-empty selection wraps it instead of
  *   replacing: `*` `_` `` ` `` (emphasis/code), `=` -> `==highlight==`, and the
  *   bracket and quote pairs.
@@ -52,8 +54,8 @@ export function wrap(open: string, close: string): Command {
 }
 
 export const wrapKeymap = keymap.of([
-  { key: "Mod-b", run: wrap("**", "**") },
-  { key: "Mod-i", run: wrap("*", "*") },
+  { key: "Mod-b", run: (view) => toggleFormat(view, "bold") || wrap("**", "**")(view) },
+  { key: "Mod-i", run: (view) => toggleFormat(view, "italic") || wrap("*", "*")(view) },
 ]);
 
 /** Typing a wrapping char over a non-empty selection wraps it instead of

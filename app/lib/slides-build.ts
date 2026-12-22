@@ -540,8 +540,9 @@ export function convertSpans(md: string): string {
 /** Obsidian's highlight, `==like this==`, which no markdown parser here knows.
  *  CriticMarkup's own highlight is `{==...==}` and is rendered later by
  *  `renderCriticHtml`, so a `==` touching a brace is left alone. */
+export const HIGHLIGHT_RE = /(?<!\{)==(?!\s)([^\n=]+?)(?<!\s)==(?!\})/g;
 export function convertHighlights(md: string): string {
-  return md.replace(/(?<!\{)==(?!\s)([^\n=]+?)(?<!\s)==(?!\})/g, "<mark>$1</mark>");
+  return md.replace(HIGHLIGHT_RE, "<mark>$1</mark>");
 }
 
 /** Inside a `::: {.bignums}` block, wrap each list item's first word in
