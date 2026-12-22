@@ -5,7 +5,6 @@ import { resolveDoc } from "~/lib/doc-resolve.server";
 import { getCloudflare } from "~/lib/cloudflare.server";
 import { DriveBackend } from "~/lib/backend.server";
 import { driveAccess, driveUnauthenticated } from "~/lib/drive-access.server";
-import type { DocRole, DriveMeta } from "~/shared/types";
 
 /**
  * Folder listing for a Drive-backed document, for the slide-out sidebar. Gated

@@ -49,6 +49,7 @@ function powershell(command) {
  *  character that Windows PowerShell does not escape (one broke the deploy's
  *  refresh on 1 December 2026), and compressed JSON has no whitespace between
  *  tokens, so each becomes a space. */
+// eslint-disable-next-line no-control-regex -- matching the raw control characters is the point.
 const parsePsJson = (out) => JSON.parse(out.replace(/[\u0000-\u001f]/g, " "));
 
 /** The processes listening on gmist's two ports, with their command lines and parents.

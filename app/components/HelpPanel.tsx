@@ -371,6 +371,7 @@ export default function HelpPanel({ editor = "room" }: { editor?: Editor }) {
       loads = INTRO_LOADS; // no storage: skip rather than nag every load
     }
     if (loads >= INTRO_LOADS) return;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- the load count is in localStorage, which the server render cannot read, so the intro can only start after mount.
     setAuto(true);
     setOpen(true);
     introTimers.current = [

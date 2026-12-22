@@ -26,6 +26,7 @@ export default function Home(_props: Route.ComponentProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
   // Read after mount: localStorage does not exist during server render.
   const [rooms, setRooms] = useState<RecentRoom[]>([]);
+  // eslint-disable-next-line react-hooks/set-state-in-effect -- the server rendered the empty list; reading storage in the initialiser instead would make the first client render disagree with it.
   useEffect(() => setRooms(getRecentRooms()), []);
 
   // Create an unbound room (no Drive file) and open it by its edit link.

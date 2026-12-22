@@ -46,6 +46,7 @@ export default function ShareOnOpen() {
     const key = role === "edit" ? (want === "edit" ? docKey : suggestKey ?? docKey) : docKey;
     const granted: "edit" | "suggest" = role === "edit" && want === "edit" ? "edit" : "suggest";
     const href = shareLink(url.toString(), key);
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- `?share=` is read from the address bar, which the server render does not have, and is stripped here so a reload does not copy again.
     setKind(granted);
     setLink(href);
 
