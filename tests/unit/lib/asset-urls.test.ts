@@ -38,4 +38,24 @@ describe("rewriteImages", () => {
   it("leaves absolute URLs untouched", () => {
     expect(rewriteImages("![a](https://e.com/i.png)", ctx)).toBe("![a](https://e.com/i.png)");
   });
+
+  it("resolves a raw HTML image and keeps its other attributes", () => {
+    // These were left relative, so a sized picture 404ed against the app origin.
+    const out = rewriteImages('<img src="my%20pics/Bible%201.JPG" alt="a > b" style="max-width:330px;">', ctx);
+    expect(out).toBe(
+      '<img src="https://x.dev/drive/asset?deck=F1&amp;path=my%20pics/Bible%201.JPG&amp;token=T" alt="a > b" style="max-width:330px;">',
+    );
+    expect(rewriteImages("<IMG alt='x' src='img/x.png'/>", ctx)).toContain("path=img/x.png&amp;token=T");
+    expect(rewriteImages("<img src=img/x.png>", ctx)).toContain("path=img/x.png&amp;token=T");
+  });
+
+  it("leaves an HTML image alone when its src needs no resolving", () => {
+    for (const tag of ['<img src="https://e.com/i.png?a=1&b=2">', '<img src="/logo.png">', '<img data-src="img/x.png">', "<img alt='none'>"])
+      expect(rewriteImages(tag, ctx)).toBe(tag);
+  });
+
+  it("leaves image syntax inside code as written", () => {
+    const code = "Write `![a](img/x.png)` or:\n\n```html\n<img src=\"img/x.png\">\n```\n";
+    expect(rewriteImages(code, ctx)).toBe(code);
+  });
 });

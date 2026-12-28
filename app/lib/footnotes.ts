@@ -12,7 +12,7 @@
  * the definition's line and the lines that continue it.
  */
 import { BLOCK_START, cleanPieces, criticSpans, markdownStart, type CriticView } from "~/lib/critic";
-import { codeRanges } from "~/lib/slides-build";
+import { codeRanges } from "~/lib/code-mask";
 import { dropTrailingAnchor } from "~/lib/source-anchors";
 
 export interface NoteRef {
