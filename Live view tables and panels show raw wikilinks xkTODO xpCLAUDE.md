@@ -2,7 +2,7 @@
   - **Left:** the upload to the live worker (`npx wrangler deploy`; auto mode blocked it, so it waits for Steve's yes in the gmist session); then check a table link in a room there, and delete this file
   - A click on a drawn link's own words opens its page, as every link in a drawn block does (`offerEdit`); a click elsewhere in the cell opens it for editing
 - **Fault:** in Live view, a wikilink inside a drawn table shows as raw text, `[[116 Path tracing ... ((path-tracing))|by which pathways]]`
-  - Seen by Steve on 31 December 2026 on the Garden draft `content/006 Task 1 -- Gathering causal mapping data/! How many interviews are enough for causal mapping qq ((how-many-interviews)).md`
+  - Seen by Steve on 31 December 2026 on the Garden draft `content/110 Collecting the data/030 How many interviews are enough for causal mapping qq ((how-many-interviews)).md`
   - Wikilinks in ordinary paragraphs are fine, because Live view styles those itself (`wikiLinkSpans`)
 - **Cause (read in the code, no test run):** Live view draws tables with `slideLiveHtml` in `app/lib/slide-thumb.ts`, which calls `applyGrammar` without `wikilinks: true`
   - The document Preview passes it (`app/lib/render-document.ts`), so the same table should be right there
