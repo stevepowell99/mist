@@ -1,0 +1,11 @@
+- **Fault:** in Live view, a wikilink inside a drawn table shows as raw text, `[[116 Path tracing ... ((path-tracing))|by which pathways]]`
+  - Seen by Steve on 31 December 2026 on the Garden draft `content/006 Task 1 -- Gathering causal mapping data/! How many interviews are enough for causal mapping qq ((how-many-interviews)).md`
+  - Wikilinks in ordinary paragraphs are fine, because Live view styles those itself (`wikiLinkSpans`)
+- **Cause (read in the code, no test run):** Live view draws tables with `slideLiveHtml` in `app/lib/slide-thumb.ts`, which calls `applyGrammar` without `wikilinks: true`
+  - The document Preview passes it (`app/lib/render-document.ts`), so the same table should be right there
+  - A document's drawn parts, such as `--{.panel}` boxes, use the same function, so they should have the same fault
+- **Fix:** resolve wikilinks in `slideLiveHtml` for documents
+  - A deck should stay as it is: the slides build (`app/lib/slides-build.ts`) does not resolve wikilinks, and Live view should match the real slide
+  - A click on a drawn link must still open the table for editing at that cell (`tableClickPos`)
+- **Test:** a table row holding `[[005 X ((x))\|words]]` (escaped pipe, the form the Garden uses in tables), the same inside a panel, and a deck slide left unchanged
+- **Done:** tests pass, deployed, and the Garden page above checked in Live view in the running app
