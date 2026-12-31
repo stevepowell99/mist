@@ -1,3 +1,6 @@
+- **State:** fixed in 7423e27, tests pass, seen working on a copy of the Garden page in a separate dev server (31 December 2026)
+  - **Left:** `npm run deploy` (it uploads to the live worker, then restarts the local gmist), once Steve says he is not typing in the local gmist; then check a table link in both, and delete this file
+  - A click on a drawn link's own words opens its page, as every link in a drawn block does (`offerEdit`); a click elsewhere in the cell opens it for editing
 - **Fault:** in Live view, a wikilink inside a drawn table shows as raw text, `[[116 Path tracing ... ((path-tracing))|by which pathways]]`
   - Seen by Steve on 31 December 2026 on the Garden draft `content/006 Task 1 -- Gathering causal mapping data/! How many interviews are enough for causal mapping qq ((how-many-interviews)).md`
   - Wikilinks in ordinary paragraphs are fine, because Live view styles those itself (`wikiLinkSpans`)
