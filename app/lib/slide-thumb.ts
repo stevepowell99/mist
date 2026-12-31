@@ -28,18 +28,23 @@ export function slideThumbHtml(md: string): string {
  *  (render-document.ts); the deck's References slide is reveal's alone. Images
  *  take their src from `resolve` (the document's asset proxy), after the
  *  anchors are placed, so a long URL moves no anchor. A part of a document
- *  shows its footnotes by the document's numbers (`notes`, `noteNumbers`); a
- *  deck's slide is given none, since a deck does not render footnotes. */
+ *  shows its footnotes by the document's numbers (`notes`, `noteNumbers`) and
+ *  resolves its wikilinks (`wikilinks`), as the document Preview does; a deck's
+ *  slide is given neither, since a deck does not render them. */
 export function slideLiveHtml(
   source: string,
   bib: BibLibrary | null = null,
   resolve: (src: string) => string = (s) => s,
   notes: ReadonlyMap<string, number> | null = null,
+  wikilinks = false,
 ): string {
   // A suggestion the slide split cut shows its share on each slide, marked up.
   const { text, shift } = closeCutSpans(source);
   const anchored = rewriteImagesWith(insertPosAnchors(text, -shift), resolve);
-  const converted = applyGrammar(notes ? markNotes(anchored, notes) : anchored, { afterConvert: stripPandocAttrs });
+  const converted = applyGrammar(notes ? markNotes(anchored, notes) : anchored, {
+    wikilinks,
+    afterConvert: stripPandocAttrs,
+  });
   const cited = bib ? convertCitations(converted, bib).text : converted;
   const withCritic = renderCriticHtml(cited);
   return DOMPurify.sanitize(marked.parse(withCritic, { async: false }) as string);

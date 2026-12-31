@@ -1604,7 +1604,7 @@ class BlockWidget extends WidgetType {
     if (this.kind === "table") {
       // The house render, so a cell's spans, icons and suggestions show as they do in Preview.
       wrap.classList.add("preview");
-      wrap.innerHTML = sizeTables(slideLiveHtml(this.source, this.bib, this.resolve, this.notes));
+      wrap.innerHTML = sizeTables(slideLiveHtml(this.source, this.bib, this.resolve, this.notes, true));
     } else if (this.kind === "mermaid" || this.kind === "code") {
       const pre = document.createElement("pre");
       const code = document.createElement("code");
@@ -1744,7 +1744,7 @@ class SlideWidget extends WidgetType {
   }
   toDOM(view: EditorView) {
     const wrap = document.createElement("div");
-    const html = slideLiveHtml(this.source, this.bib, this.resolve, this.notes);
+    const html = slideLiveHtml(this.source, this.bib, this.resolve, this.notes, !this.frame);
     if (this.frame && this.section) this.drawStage(view, wrap, html, this.frame, this.section);
     else {
       wrap.className = "cm-lp-part preview font-serif";
@@ -1852,7 +1852,8 @@ function slideClickPos(wrap: HTMLElement, clientY: number, from: number, sourceL
 
 /** Source position of the table cell a click landed in: the row's line (the
  *  delimiter row is not rendered, so body rows sit one line further down), then
- *  the text after the cell's opening pipe. Falls back to the table's start. */
+ *  the text after the cell's opening pipe. An escaped pipe (`\|`, as in a
+ *  wikilink's alias) is the cell's own text. Falls back to the table's start. */
 function tableClickPos(view: EditorView, start: number, target: EventTarget | null): number {
   const cell = target instanceof Element ? target.closest("td, th") : null;
   const row = cell?.closest("tr");
@@ -1867,9 +1868,9 @@ function tableClickPos(view: EditorView, start: number, target: EventTarget | nu
   let col = 0;
   let i = line.text.startsWith("|") ? 1 : line.text.search(/\S|$/);
   while (col < colIndex) {
-    const next = line.text.indexOf("|", i);
-    if (next < 0) break;
-    i = next + 1;
+    const next = line.text.slice(i).match(/^(?:\\.|[^|\\])*\|/);
+    if (!next) break;
+    i += next[0].length;
     col++;
   }
   while (line.text[i] === " ") i++;
